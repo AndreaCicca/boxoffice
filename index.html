@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cinetel Box Office — Cronaca e Dati Live</title>
+    <title>Box Office Italia — Cronaca e Dati Live</title>
     <meta
       name="description"
-      content="Cronaca editoriale automatica e dati live dal botteghino italiano Cinetel."
+      content="Cronaca editoriale automatica e analisi live e Top 50 weekend dal botteghino italiano."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -30,18 +30,30 @@
           <div class="brand">
             <span class="brand-dot" aria-hidden="true"></span>
             <div>
-              <h1 class="wordmark">Cinetel Box Office</h1>
+              <h1 class="wordmark">Box Office Italia</h1>
               <p class="masthead-sub">Osservatorio automatico sul botteghino italiano</p>
             </div>
           </div>
 
-          <div class="live-status" id="liveStatus">
-            <span class="status-dot"></span>
-            <span id="liveStatusText">Connessione a Cinetel...</span>
+          <div class="masthead-right">
+            <div class="mode-switcher no-print" id="viewModeSwitcher" role="tablist" aria-label="Fonte classifica">
+              <button type="button" class="mode-btn active" data-view="top10" role="tab" aria-selected="true">
+                Classifica Live (Top 10)
+              </button>
+              <button type="button" class="mode-btn" data-view="top50" role="tab" aria-selected="false">
+                Weekend Top 50 · Cinecittà News
+              </button>
+            </div>
+
+            <div class="live-status" id="liveStatus">
+              <span class="status-dot"></span>
+              <span id="liveStatusText">Caricamento dati...</span>
+            </div>
           </div>
         </div>
 
-        <div class="controls-strip no-print">
+        <!-- Top 10 Live Controls -->
+        <div class="controls-strip no-print" id="top10Controls">
           <nav class="presets" role="group" aria-label="Intervalli rapidi">
             <button type="button" class="preset-btn" data-preset="latest-day">Ultimo giorno</button>
             <button type="button" class="preset-btn" data-preset="current-week">Settimana corrente</button>
@@ -62,6 +74,20 @@
             </label>
             <button type="submit" class="btn-ink" id="applyDatesBtn">Aggiorna</button>
           </form>
+        </div>
+
+        <!-- Top 50 Cinecittà News Controls -->
+        <div class="controls-strip top50-bar hidden no-print" id="top50Controls">
+          <nav class="presets" id="top50WeekendList" role="group" aria-label="Weekend Top 50"></nav>
+          <a
+            id="top50PdfLink"
+            class="pdf-source-link hidden"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            PDF originale ↗
+          </a>
         </div>
 
         <div class="masthead-meta">
@@ -92,7 +118,7 @@
             </div>
 
             <aside class="hero-pulse" aria-label="Sintesi del periodo">
-              <span class="pulse-label mono">INCASSO TOP 10</span>
+              <span class="pulse-label mono" id="heroPulseLabel">INCASSO TOP 10</span>
               <strong class="hero-pulse-value" id="heroPulseValue">—</strong>
               <span class="hero-pulse-delta mono" id="heroPulseDelta">—</span>
               <span class="hero-pulse-caption" id="heroPulseCaption">—</span>
@@ -102,7 +128,7 @@
           <!-- Minimal Hairline KPI Ribbon -->
           <div class="kpi-ribbon" id="kpiGrid" aria-label="Indicatori chiave">
             <article class="kpi-cell">
-              <span class="kpi-label">Incasso Top 10</span>
+              <span class="kpi-label" id="kpiIncassoLabel">Incasso Top 10</span>
               <strong class="kpi-value" id="kpiIncasso">—</strong>
               <span class="kpi-sub" id="kpiIncassoDelta">—</span>
             </article>
@@ -148,14 +174,14 @@
           </div>
         </section>
 
-        <!-- Chapter 02: Typographic Top 10 Table -->
+        <!-- Chapter 02: Typographic Ranking Table -->
         <section class="section-block" aria-labelledby="tableTitle">
           <div class="section-header">
             <div>
-              <span class="chapter-index mono">02 / CLASSIFICA TOP 10</span>
+              <span class="chapter-index mono" id="tableChapterIndex">02 / CLASSIFICA TOP 10</span>
               <h2 id="tableTitle" class="section-title">I titoli del periodo</h2>
-              <p class="section-sub">
-                Ordinamento ufficiale Cinetel per presenze. Il peso tipografico riflette l'incasso; clicca un titolo per il dettaglio giornaliero.
+              <p class="section-sub" id="tableSubtitle">
+                Ordinamento ufficiale per presenze. Il peso tipografico riflette l'incasso; clicca un titolo per il dettaglio.
               </p>
             </div>
 
@@ -174,9 +200,11 @@
                 <button type="button" class="seg-btn" data-country="OTHER">Altri</button>
               </div>
               <select id="sortSelect" class="sort-select" aria-label="Ordina classifica">
-                <option value="pos:asc">Posizione Cinetel</option>
+                <option value="pos:asc">Posizione ufficiale</option>
                 <option value="incasso:desc">Incasso periodo</option>
                 <option value="presenze:desc">Presenze periodo</option>
+                <option value="avgPerCinema:desc" class="col-top50-only">Media per sala</option>
+                <option value="cinemas:desc" class="col-top50-only">Numero sale</option>
                 <option value="avgTicket:desc">Biglietto medio</option>
                 <option value="allIncasso:desc">Cumulativo totale</option>
                 <option value="releaseIso:desc">Più recenti</option>
@@ -193,6 +221,8 @@
                   <th>Film &amp; Distribuzione</th>
                   <th class="center">Naz.</th>
                   <th>Uscita</th>
+                  <th class="num col-top50-only">Sale</th>
+                  <th class="num col-top50-only">Media / sala</th>
                   <th class="num">Incasso</th>
                   <th class="num">Δ%</th>
                   <th class="num">Presenze</th>
@@ -218,12 +248,13 @@
             <article class="chart-panel">
               <div class="chart-head">
                 <div>
-                  <h3>Confronto Top 10</h3>
+                  <h3 id="topChartTitle">Confronto Top 10</h3>
                   <p class="chart-sub">Peso relativo nel periodo</p>
                 </div>
-                <div class="tab-group" id="topChartMetricGroup" role="group" aria-label="Metrica grafico Top 10">
+                <div class="tab-group" id="topChartMetricGroup" role="group" aria-label="Metrica grafico Top">
                   <button type="button" class="seg-btn active" data-metric="incasso">Incasso</button>
                   <button type="button" class="seg-btn" data-metric="presenze">Presenze</button>
+                  <button type="button" class="seg-btn col-top50-only" data-metric="avgPerCinema">Media/sala</button>
                   <button type="button" class="seg-btn" data-metric="allIncasso">Cumulativo</button>
                   <button type="button" class="seg-btn" data-metric="avgTicket">Bigl. medio</button>
                 </div>
@@ -239,8 +270,8 @@
                   <h3 id="dailyChartTitle">Andamento Giornaliero</h3>
                   <p class="chart-sub" id="dailyChartSub">Incassi e presenze giorno per giorno</p>
                 </div>
-                <div class="tab-group" id="dailyChartModeGroup" role="group" aria-label="Modalità andamento giornaliero">
-                  <button type="button" class="seg-btn active" data-mode="market">Totale Top 10</button>
+                <div class="tab-group" id="dailyChartModeGroup" role="group" aria-label="Modalità andamento">
+                  <button type="button" class="seg-btn active" data-mode="market" id="dailyModeMarketBtn">Totale</button>
                   <button type="button" class="seg-btn" data-mode="top3">Confronto Top 3</button>
                 </div>
               </div>
@@ -253,7 +284,7 @@
               <div class="chart-head">
                 <div>
                   <h3>Distributori</h3>
-                  <p class="chart-sub">Quota sugli incassi Top 10</p>
+                  <p class="chart-sub">Quota sugli incassi del periodo</p>
                 </div>
               </div>
               <div class="chart-wrap">
@@ -276,14 +307,10 @@
         </section>
       </main>
 
-      <!-- Minimal Colophon Footer -->
+      <!-- Minimal Colophon Footer (no Cinetel, no endpoint URL) -->
       <footer class="colophon">
-        <div class="colophon-api">
-          <span class="mono">API:</span>
-          <a id="apiEndpointLink" href="#" target="_blank" rel="noopener noreferrer" class="mono">—</a>
-        </div>
         <p class="colophon-note">
-          Fonte live <span class="mono">api30.cinetel.it</span> • Classifica ufficiale ordinata per presenze; cumulativo totale aggiornato dall'uscita in sala.
+          Box Office Italia • Classifica ordinata per presenze • Archivio Top 50 weekend da Cinecittà News.
         </p>
       </footer>
     </div>
@@ -313,7 +340,7 @@
         <div class="drawer-verdict" id="drawerVerdict"></div>
 
         <div class="drawer-chart-box">
-          <h3>Andamento giornaliero nel periodo</h3>
+          <h3 id="drawerChartTitle">Andamento giornaliero nel periodo</h3>
           <div class="chart-wrap chart-wrap-drawer">
             <canvas id="drawerFilmChart"></canvas>
           </div>

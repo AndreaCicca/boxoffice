@@ -76,16 +76,20 @@ function upsertChart(id, canvas, config) {
 }
 
 export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
-  const sorted = [...films].sort((a, b) => {
-    if (metric === 'presenze') return b.presenze - a.presenze;
-    if (metric === 'allIncasso') return b.allIncasso - a.allIncasso;
-    if (metric === 'avgTicket') return b.avgTicket - a.avgTicket;
-    return b.incasso - a.incasso;
-  });
+  const sorted = [...films]
+    .sort((a, b) => {
+      if (metric === 'presenze') return b.presenze - a.presenze;
+      if (metric === 'avgPerCinema') return b.avgPerCinema - a.avgPerCinema;
+      if (metric === 'allIncasso') return b.allIncasso - a.allIncasso;
+      if (metric === 'avgTicket') return b.avgTicket - a.avgTicket;
+      return b.incasso - a.incasso;
+    })
+    .slice(0, 10);
 
   const labels = sorted.map((f) => `${f.pos}. ${truncate(f.titolo, 26)}`);
   const values = sorted.map((f) => {
     if (metric === 'presenze') return f.presenze;
+    if (metric === 'avgPerCinema') return f.avgPerCinema;
     if (metric === 'allIncasso') return f.allIncasso;
     if (metric === 'avgTicket') return f.avgTicket;
     return f.incasso;
@@ -119,6 +123,7 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
             label(ctx) {
               const v = ctx.parsed.x;
               if (metric === 'presenze') return ` ${formatInt(v)} spettatori`;
+              if (metric === 'avgPerCinema') return ` ${formatEur(v, true)} / sala`;
               return ` ${formatEur(v)}`;
             }
           }
@@ -150,7 +155,7 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
 }
 
 export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market') {
-  const labels = dailySeries.map((d) => formatItalianDayShort(d.date, true));
+  const labels = dailySeries.map((d) => d.label || formatItalianDayShort(d.date, true));
 
   if (mode === 'top3') {
     const top3 = films.slice(0, 3);
@@ -159,7 +164,9 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
       type: 'line',
       label: truncate(film.titolo, 24),
       data: dailySeries.map((day) => {
-        const hit = day.items.find((x) => x.progFilm === film.progFilm);
+        const hit = day.items.find(
+          (x) => x.progFilm === film.progFilm || x.titolo === film.titolo
+        );
         return hit ? hit.incasso : 0;
       }),
       borderColor: top3Colors[idx],
@@ -357,10 +364,10 @@ export function renderDrawerFilmChart(canvas, dailyHistory) {
   upsertChart('drawerFilm', canvas, {
     type: 'line',
     data: {
-      labels: dailyHistory.map((d) => formatItalianDayShort(d.date, true)),
+      labels: dailyHistory.map((d) => d.label || formatItalianDayShort(d.date, true)),
       datasets: [
         {
-          label: 'Incasso giornaliero (€)',
+          label: 'Incasso (€)',
           data: dailyHistory.map((d) => d.incasso),
           borderColor: '#C43723',
           backgroundColor: 'rgba(196, 55, 35, 0.08)',

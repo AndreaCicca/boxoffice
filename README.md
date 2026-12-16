@@ -1,25 +1,29 @@
-# Cinetel Box Office Intelligence
+# Box Office Italia
 
-Applicazione web e generatore CLI di **report automatici sul Box Office italiano** alimentata in tempo reale dalle API pubbliche Cinetel (`https://api30.cinetel.it/api`).
-
-Per la documentazione completa di tutte le query e gli endpoint Cinetel osservati su [`https://cinetel.it/homepage`](https://cinetel.it/homepage), vedi **[docs/CINETEL_API.md](docs/CINETEL_API.md)**.
+Applicazione web e generatore CLI di **report automatici sul Box Office italiano**, con dati giornalieri live (Top 10) e archivio **Top 50 Weekend** estratto dai PDF ufficiali pubblicati da **Cinecittà News**.
 
 ## Funzionalità principali
 
-- **Integrazione con `/api/Home/configuration`**: rileva istantaneamente l'ultima data consolidata pubblicata da Cinetel e gli intervalli ufficiali della stagione **Biglietto d'oro** (corrente e anno precedente), con fallback automatico su `HTTP 204 No Content`.
-- **Preset ufficiali Cinetel + intervalli personalizzati**:
-  - **Ultimo giorno**, **Settimana corrente** (lunedì → ultimo giorno, come in homepage Cinetel), **Ultimo Weekend** (giovedì–domenica), **Ultimi 7 giorni**, **Biglietto d'oro** (`OrderByPresenze = true` con confronto anno su anno) e **Anno corrente** (da inizio anno con confronto YoY).
+- **Doppia vista integrata**:
+  - **Classifica Live (Top 10)** con preset rapidi (*Ultimo giorno*, *Settimana corrente*, *Ultimo Weekend*, *Ultimi 7 giorni*, *Biglietto d'oro*, *Anno corrente*) e intervalli personalizzati.
+  - **Weekend Top 50 · Cinecittà News** con dettaglio di **50 posizioni**, numero di **sale** e **media per sala**, confronto diretto sul weekend precedente e link al PDF originale.
+- **Design editoriale minimale & tipografia dinamica**:
+  - Palette su carta calda (`#F6F4EE`) con `Bricolage Grotesque` (asse variabile controllato dall'andamento del mercato e dal peso degli incassi), `Newsreader` per la cronaca narrativa e `JetBrains Mono` per i dati numerici.
 - **Report editoriale automatico in italiano**:
-  - Sintesi esecutiva sullo stato del mercato rispetto al periodo equivalente precedente (o anno precedente per stagione/anno).
-  - Segnalazione automatica della distinzione tra `#1 per presenze` (criterio ufficiale Cinetel) e `#1 per incassi` quando differiscono.
-  - Schede automatiche su anteprime, nuove uscite, maggiori crescite/cali, forbice del prezzo medio, distributore leader e quota cinema italiano (`ITA + COP`).
-- **Grafici interattivi (Chart.js)**:
-  - Confronto Top 10 per incasso, presenze, cumulativo totale e biglietto medio.
-  - Andamento giornaliero (mercato complessivo o confronto Top 3 film).
-  - Quote di mercato per distributore e per nazionalità.
-- **Tabella interattiva + Scheda Film**: ricerca, filtro per nazionalità, ordinamento multiplo e drawer laterale con storico giornaliero del singolo titolo.
-- **Esportazione**: copia o download del report in **Markdown (`.md`)**, esportazione dati in **CSV** e stampa ottimizzata **PDF**.
-- **Deep link condivisibili**: parametri URL `?from=YYYY-MM-DD&to=YYYY-MM-DD`.
+  - Sintesi esecutiva sullo stato del mercato, distinzione automatica tra `#1 per presenze` e `#1 per incassi` quando differiscono, miglior media per sala, quota cinema italiano (`ITA + COP`) e distributore leader.
+- **Grafici interattivi (Chart.js)**, scheda laterale di dettaglio per singolo titolo ed esportazione in **Markdown (`.md`)**, **CSV** e **PDF (stampa)**.
+
+## Sincronizzazione Top 50 da Cinecittà News
+
+Su macOS, lo script dedicato scarica i PDF settimanali di Cinecittà News (es. `https://cinecittanews.it/wp-content/uploads/2026/11/link-1.pdf`), li analizza con Apple Vision OCR (`scripts/ocr-pdf.swift`) e genera i JSON statici in `public/data/top50/`:
+
+```bash
+# Sincronizza gli ultimi 6 weekend pubblicati da Cinecittà News
+npm run sync:top50
+
+# Oppure aggiungi un PDF specifico
+npm run sync:top50 -- https://cinecittanews.it/wp-content/uploads/2026/11/link-1.pdf
+```
 
 ## Avvio locale
 
@@ -28,33 +32,12 @@ npm install
 npm run dev
 ```
 
-Apri `http://localhost:5173` (oppure con intervallo specifico `http://localhost:5173/?from=2026-12-10&to=2026-12-11`).
+Apri `http://localhost:5173` (oppure `http://localhost:5173/?view=top50&weekend=2026-11-05_2026-11-08`).
 
-## Build di produzione
+## Build di produzione e CLI Report
 
 ```bash
 npm run build
-npm run preview
-```
-
-## Report automatico da terminale (CLI)
-
-Puoi generare lo stesso report in Markdown direttamente da riga di comando:
-
-```bash
-# Ultimi 7 giorni disponibili (rileva automaticamente l'ultima data pubblicata via /Home/configuration)
 npm run report
-
-# Solo l'ultimo giorno disponibile
-npm run report -- --day
-
-# Intervallo specifico (es. 10-11 dicembre 2026)
 npm run report -- 2026-12-10 2026-12-11
-
-# Salvataggio su file
-npm run report -- 2026-12-10 2026-12-11 --out report-boxoffice.md
 ```
-
-## Deploy su GitHub Pages
-
-Il repository include il workflow `.github/workflows/deploy.yml` configurato per pubblicare automaticamente la cartella `dist/` su GitHub Pages ad ogni push sul branch `main`.

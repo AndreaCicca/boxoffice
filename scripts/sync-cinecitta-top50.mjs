@@ -43,8 +43,8 @@ function parseArgs(argv) {
   return { limit, urls };
 }
 
-function detectHeaderLayout(boxes) {
-  const headerTexts = boxes
+function detectHeaderLayout(headerBoxes) {
+  const headerTexts = headerBoxes
     .filter((b) => b.y + b.h / 2 > 0.87)
     .map((b) => b.text)
     .join(' ');
@@ -59,30 +59,32 @@ function detectHeaderLayout(boxes) {
   const mm2 = EN_MONTHS[m2.toLowerCase()];
   if (!mm1 || !mm2) return null;
 
-  const filmHeader = boxes.find((b) => b.text.toLowerCase().includes('film title'));
+  const filmHeader = headerBoxes.find((b) => b.text.toLowerCase().includes('film title'));
   const headerY = filmHeader ? filmHeader.y + filmHeader.h / 2 : 0.855;
 
-  // Detect whether "Admissions" or "Box Office" comes first in This Week End (0.365..0.476)
-  const subheaders = boxes
+  const subheaders = headerBoxes
     .filter((b) => Math.abs(b.y + b.h / 2 - headerY) < 0.015)
     .map((b) => ({ cx: b.x + b.w / 2, text: b.text.toLowerCase() }));
 
-  const thisAdmissions = subheaders.find((s) => s.cx >= 0.365 && s.cx < 0.476 && s.text.includes('admissions'));
-  const thisBoxOffice = subheaders.find((s) => s.cx >= 0.365 && s.cx < 0.476 && s.text.includes('box'));
+  const thisAdmissions = subheaders.find(
+    (s) => s.cx >= 0.365 && s.cx < 0.476 && s.text.includes('admissions')
+  );
+  const thisBoxOffice = subheaders.find(
+    (s) => s.cx >= 0.365 && s.cx < 0.476 && s.text.includes('box')
+  );
   const admissionsFirst =
     thisAdmissions && thisBoxOffice ? thisAdmissions.cx < thisBoxOffice.cx : false;
 
   return {
     from: `${y1}-${mm1}-${String(d1).padStart(2, '0')}`,
     to: `${y2}-${mm2}-${String(d2).padStart(2, '0')}`,
-    tableMaxY: headerY - 0.012,
     admissionsFirst
   };
 }
 
 function parseNumericToken(raw) {
   if (!raw) return null;
-  let s = String(raw).trim().replace(/[°*'"`~]+/g, '');
+  const s = String(raw).trim().replace(/[°*'"`~]+/g, '');
   const negative = s.startsWith('-');
   const digits = s.replace(/[^\d]/g, '');
   if (!digits) return null;
@@ -101,8 +103,8 @@ function parseSignedInt(raw) {
   return neg ? -n : n;
 }
 
-function parseDistAndCountry(rawList) {
-  const combined = rawList.join(' ').replace(/\s+/g, ' ').trim();
+function parseDistAndCountry(raw) {
+  const combined = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!combined) return { distribuzione: 'N/D', nazione: 'N/D' };
 
   const tokens = combined.split(' ');
@@ -133,84 +135,47 @@ function parseReleaseDate(raw) {
   };
 }
 
-function getColumnKey(cx, admissionsFirst) {
-  if (cx < 0.068) return 'pos';
-  if (cx < 0.100) return 'prevPos';
-  if (cx < 0.234) return 'titolo';
-  if (cx < 0.326) return 'distNat';
-  if (cx < 0.365) return 'weeksLabel';
-  if (cx < 0.420) return admissionsFirst ? 'presenze' : 'incasso';
-  if (cx < 0.476) return admissionsFirst ? 'incasso' : 'presenze';
-  if (cx < 0.511) return 'pctChange';
-  if (cx < 0.558) return 'cinemas';
-  if (cx < 0.600) return 'avgPerCinema';
-  if (cx < 0.640) return 'prevCinemas';
-  if (cx < 0.675) return 'cinemaDelta';
-  if (cx < 0.731) return admissionsFirst ? 'prevPresenze' : 'prevIncasso';
-  if (cx < 0.786) return admissionsFirst ? 'prevIncasso' : 'prevPresenze';
-  if (cx < 0.848) return admissionsFirst ? 'allPresenze' : 'allIncasso';
-  if (cx < 0.908) return admissionsFirst ? 'allIncasso' : 'allPresenze';
-  return 'releaseDate';
-}
-
-function clusterRows(boxes, tableMaxY) {
-  const tableBoxes = boxes
-    .map((b) => ({ ...b, cx: b.x + b.w / 2, cy: b.y + b.h / 2 }))
-    .filter((b) => b.cy < tableMaxY && b.cy > 0.004)
-    .sort((a, b) => b.cy - a.cy);
-
-  const rows = [];
-  for (const box of tableBoxes) {
-    const lastRow = rows[rows.length - 1];
-    if (lastRow && Math.abs(lastRow.cy - box.cy) < 0.0078) {
-      lastRow.items.push(box);
-      lastRow.cy =
-        lastRow.items.reduce((s, item) => s + item.cy, 0) / lastRow.items.length;
-    } else {
-      rows.push({ cy: box.cy, items: [box] });
-    }
-  }
-
-  return rows.filter((r) => r.items.length >= 4);
-}
-
-function parseTableRows(boxes, layout) {
-  const rows = clusterRows(boxes, layout.tableMaxY);
-  const films = [];
-
-  for (let idx = 0; idx < rows.length; idx += 1) {
-    const row = rows[idx];
-    const cols = {};
-    for (const item of row.items.sort((a, b) => a.cx - b.cx)) {
-      const key = getColumnKey(item.cx, layout.admissionsFirst);
-      if (!cols[key]) cols[key] = [];
-      cols[key].push(item.text);
-    }
-
-    const posParsed = parseNumericToken(cols.pos?.[0]);
+function buildFilms(rawRows, layout) {
+  return rawRows.map((row, idx) => {
+    const posParsed = parseNumericToken(row.pos);
     const pos = posParsed && posParsed >= 1 && posParsed <= 55 ? posParsed : idx + 1;
-    const prevPos = parseNumericToken(cols.prevPos?.[0]);
-    const titolo = (cols.titolo || []).join(' ').trim();
-    if (!titolo) continue;
+    const prevPos = parseNumericToken(row.prevPos);
+    const titolo = String(row.titolo || '').trim();
+    const { distribuzione, nazione } = parseDistAndCountry(row.distNat);
+    const weeksLabel = String(row.weeksLabel || '').replace(/\s+/g, '').trim();
 
-    const { distribuzione, nazione } = parseDistAndCountry(cols.distNat || []);
-    const weeksLabel = (cols.weeksLabel || []).join('').trim();
-    const incasso = parseNumericToken(cols.incasso?.[0]) ?? 0;
-    const presenze = parseNumericToken(cols.presenze?.[0]) ?? 0;
-    const pctChange = parseSignedInt(cols.pctChange?.[0]);
-    const cinemas = parseNumericToken(cols.cinemas?.[0]) ?? 0;
-    let avgPerCinema = parseNumericToken(cols.avgPerCinema?.[0]) ?? 0;
-    const prevCinemas = parseNumericToken(cols.prevCinemas?.[0]);
-    const cinemaDelta = parseSignedInt(cols.cinemaDelta?.[0]);
-    const prevIncasso = parseNumericToken(cols.prevIncasso?.[0]);
-    const prevPresenze = parseNumericToken(cols.prevPresenze?.[0]);
-    const allIncasso = parseNumericToken(cols.allIncasso?.[0]) ?? incasso;
-    const allPresenze = parseNumericToken(cols.allPresenze?.[0]) ?? presenze;
-    const { primaProg, anteprima } = parseReleaseDate((cols.releaseDate || []).join(' '));
+    const incassoRaw = layout.admissionsFirst ? row.colB : row.colA;
+    const presenzeRaw = layout.admissionsFirst ? row.colA : row.colB;
+    const prevIncassoRaw = layout.admissionsFirst ? row.prevColB : row.prevColA;
+    const prevPresenzeRaw = layout.admissionsFirst ? row.prevColA : row.prevColB;
+    const allIncassoRaw = layout.admissionsFirst ? row.allColB : row.allColA;
+    const allPresenzeRaw = layout.admissionsFirst ? row.allColA : row.allColB;
 
-    if (avgPerCinema === 0 && cinemas > 0 && incasso > 0) {
-      avgPerCinema = Math.round(incasso / cinemas);
+    const incasso = parseNumericToken(incassoRaw) ?? 0;
+    let presenze = parseNumericToken(presenzeRaw) ?? 0;
+    const pctChange = parseSignedInt(row.pctChange);
+    let cinemas = parseNumericToken(row.cinemas) ?? 0;
+    const rawAvg = parseNumericToken(row.avgPerCinema) ?? 0;
+    const prevCinemas = parseNumericToken(row.prevCinemas);
+    const cinemaDelta = parseSignedInt(row.cinemaDelta);
+    const prevIncasso = parseNumericToken(prevIncassoRaw);
+    const prevPresenze = parseNumericToken(prevPresenzeRaw);
+    const allIncasso = parseNumericToken(allIncassoRaw) ?? incasso;
+    const allPresenze = parseNumericToken(allPresenzeRaw) ?? presenze;
+    const { primaProg, anteprima } = parseReleaseDate(row.releaseDate);
+
+    if (presenze === 0 && allPresenze > 0 && allIncasso > 0 && Math.abs(allIncasso - incasso) < Math.max(50, incasso * 0.02)) {
+      presenze = allPresenze;
     }
+
+    if (cinemas === 0 && rawAvg > 0) {
+      const numerator = layout.admissionsFirst ? presenze : incasso;
+      if (numerator > 0) {
+        cinemas = Math.max(1, Math.round(numerator / rawAvg));
+      }
+    }
+
+    const avgPerCinema = cinemas > 0 && incasso > 0 ? Math.round(incasso / cinemas) : 0;
 
     const slugKey = `${titolo.toUpperCase()}_${primaProg.slice(0, 10) || layout.from}`;
     let hash = 2166136261;
@@ -219,7 +184,7 @@ function parseTableRows(boxes, layout) {
       hash = Math.imul(hash, 16777619);
     }
 
-    films.push({
+    return {
       progFilm: hash >>> 0,
       pos,
       prevPos: prevPos ?? null,
@@ -240,15 +205,29 @@ function parseTableRows(boxes, layout) {
       allPresenze,
       primaProg,
       anteprima
-    });
-  }
+    };
+  });
+}
 
-  return films.slice(0, 50);
+async function fetchWithRetry(url, retries = 3) {
+  let lastErr;
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 async function discoverPdfs(limit) {
-  const res = await fetch(MEDIA_API);
-  if (!res.ok) throw new Error(`Cinecittà News media API HTTP ${res.status}`);
+  const res = await fetchWithRetry(MEDIA_API);
   const items = await res.json();
   return items
     .filter((m) => /\/link(-\d+)?\.pdf$/i.test(m.source_url || ''))
@@ -260,10 +239,12 @@ async function discoverPdfs(limit) {
 }
 
 async function processPdf(entry) {
-  const tmpFile = join(tmpdir(), `cinecitta-top50-${Date.now()}-${Math.random().toString(16).slice(2)}.pdf`);
+  const tmpFile = join(
+    tmpdir(),
+    `cinecitta-top50-${Date.now()}-${Math.random().toString(16).slice(2)}.pdf`
+  );
   try {
-    const res = await fetch(entry.pdfUrl);
-    if (!res.ok) throw new Error(`Download failed (${res.status}): ${entry.pdfUrl}`);
+    const res = await fetchWithRetry(entry.pdfUrl);
     const buf = Buffer.from(await res.arrayBuffer());
     writeFileSync(tmpFile, buf);
 
@@ -271,13 +252,13 @@ async function processPdf(entry) {
       maxBuffer: 16 * 1024 * 1024,
       encoding: 'utf8'
     });
-    const boxes = JSON.parse(stdout);
-    const layout = detectHeaderLayout(boxes);
+    const ocrDoc = JSON.parse(stdout);
+    const layout = detectHeaderLayout(ocrDoc.header || []);
     if (!layout) {
       throw new Error(`Could not parse weekend header from ${entry.pdfUrl}`);
     }
 
-    const films = parseTableRows(boxes, layout);
+    const films = buildFilms(ocrDoc.rows || [], layout);
     const id = `${layout.from}_${layout.to}`;
     const payload = {
       id,
@@ -289,8 +270,7 @@ async function processPdf(entry) {
       films
     };
 
-    const outPath = join(OUT_DIR, `${id}.json`);
-    writeFileSync(outPath, JSON.stringify(payload, null, 2), 'utf8');
+    writeFileSync(join(OUT_DIR, `${id}.json`), JSON.stringify(payload, null, 2), 'utf8');
 
     const totalIncasso = films.reduce((s, f) => s + f.incasso, 0);
     const totalPresenze = films.reduce((s, f) => s + f.presenze, 0);

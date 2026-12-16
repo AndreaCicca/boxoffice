@@ -11,6 +11,32 @@ struct OcrBox: Encodable {
   let text: String
 }
 
+struct RawRow: Encodable {
+  let cy: Double
+  let pos: String
+  let prevPos: String
+  let titolo: String
+  let distNat: String
+  let weeksLabel: String
+  let colA: String
+  let colB: String
+  let pctChange: String
+  let cinemas: String
+  let avgPerCinema: String
+  let prevCinemas: String
+  let cinemaDelta: String
+  let prevColA: String
+  let prevColB: String
+  let allColA: String
+  let allColB: String
+  let releaseDate: String
+}
+
+struct OcrDocument: Encodable {
+  let header: [OcrBox]
+  let rows: [RawRow]
+}
+
 guard CommandLine.arguments.count >= 2 else {
   fputs("Usage: swift scripts/ocr-pdf.swift <pdf-path>\n", stderr)
   exit(1)
@@ -50,35 +76,50 @@ guard let fullCg = ctx.makeImage() else {
   exit(4)
 }
 
-func recognizeRegion(x0: Double, y0: Double, x1: Double, y1: Double, scale: Double = 1.6) throws -> [OcrBox] {
+@Sendable func makeScaledCrop(x0: Double, y0: Double, x1: Double, y1: Double, scale: Double, padPx: Int = 10) -> (CGImage, Double, Double, Double, Double)? {
   let pxX = max(0, Int(floor(x0 * Double(fullW))))
   let pxW = min(fullW - pxX, Int(ceil((x1 - x0) * Double(fullW))))
   let pxTopY = max(0, Int(floor((1.0 - y1) * Double(fullH))))
   let pxH = min(fullH - pxTopY, Int(ceil((y1 - y0) * Double(fullH))))
   guard pxW > 4, pxH > 4,
         let cropped = fullCg.cropping(to: CGRect(x: pxX, y: pxTopY, width: pxW, height: pxH)) else {
-    return []
+    return nil
   }
 
-  var targetCg = cropped
-  if scale > 1.05 {
-    let sw = Int(Double(pxW) * scale)
-    let sh = Int(Double(pxH) * scale)
-    if let sctx = CGContext(
-      data: nil,
-      width: sw,
-      height: sh,
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    ) {
-      sctx.interpolationQuality = .high
-      sctx.draw(cropped, in: CGRect(x: 0, y: 0, width: sw, height: sh))
-      if let scaled = sctx.makeImage() {
-        targetCg = scaled
-      }
-    }
+  let sw = Int(Double(pxW) * scale)
+  let sh = Int(Double(pxH) * scale)
+  let totalW = sw + padPx * 2
+  let totalH = sh + padPx * 2
+  guard let sctx = CGContext(
+    data: nil,
+    width: totalW,
+    height: totalH,
+    bitsPerComponent: 8,
+    bytesPerRow: 0,
+    space: colorSpace,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+  ) else {
+    return nil
+  }
+
+  sctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+  sctx.fill(CGRect(x: 0, y: 0, width: totalW, height: totalH))
+  sctx.interpolationQuality = .high
+  sctx.draw(cropped, in: CGRect(x: padPx, y: padPx, width: sw, height: sh))
+  guard let scaled = sctx.makeImage() else { return nil }
+
+  let regionW = Double(pxW) / Double(fullW)
+  let regionH = Double(pxH) / Double(fullH)
+  let regionX0 = Double(pxX) / Double(fullW)
+  let regionY0 = 1.0 - Double(pxTopY + pxH) / Double(fullH)
+  return (scaled, regionX0, regionY0, regionW, regionH)
+}
+
+func recognizeRegion(x0: Double, y0: Double, x1: Double, y1: Double, scale: Double = 1.8) throws -> [OcrBox] {
+  guard let (scaled, regionX0, regionY0, regionW, regionH) = makeScaledCrop(
+    x0: x0, y0: y0, x1: x1, y1: y1, scale: scale, padPx: 0
+  ) else {
+    return []
   }
 
   let req = VNRecognizeTextRequest()
@@ -86,13 +127,8 @@ func recognizeRegion(x0: Double, y0: Double, x1: Double, y1: Double, scale: Doub
   req.usesLanguageCorrection = false
   req.minimumTextHeight = 0.01
 
-  let handler = VNImageRequestHandler(cgImage: targetCg, options: [:])
+  let handler = VNImageRequestHandler(cgImage: scaled, options: [:])
   try handler.perform([req])
-
-  let regionW = Double(pxW) / Double(fullW)
-  let regionH = Double(pxH) / Double(fullH)
-  let regionX0 = Double(pxX) / Double(fullW)
-  let regionY0 = 1.0 - Double(pxTopY + pxH) / Double(fullH)
 
   var results: [OcrBox] = []
   for obs in req.results ?? [] {
@@ -100,30 +136,46 @@ func recognizeRegion(x0: Double, y0: Double, x1: Double, y1: Double, scale: Doub
     let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
     if text.isEmpty { continue }
     let b = obs.boundingBox
-    let gx = regionX0 + Double(b.origin.x) * regionW
-    let gy = regionY0 + Double(b.origin.y) * regionH
-    let gw = Double(b.size.width) * regionW
-    let gh = Double(b.size.height) * regionH
-    results.append(OcrBox(x: gx, y: gy, w: gw, h: gh, text: text))
+    results.append(OcrBox(
+      x: regionX0 + Double(b.origin.x) * regionW,
+      y: regionY0 + Double(b.origin.y) * regionH,
+      w: Double(b.size.width) * regionW,
+      h: Double(b.size.height) * regionH,
+      text: text
+    ))
   }
   return results
 }
 
-var collected: [OcrBox] = []
+@Sendable func recognizeCell(x0: Double, y0: Double, x1: Double, y1: Double, scale: Double = 2.5) -> String {
+  guard let (scaled, _, _, _, _) = makeScaledCrop(
+    x0: x0, y0: y0, x1: x1, y1: y1, scale: scale, padPx: 10
+  ) else {
+    return ""
+  }
 
-// 1. Header zone (date range + column headers)
-let headerBoxes = try recognizeRegion(x0: 0.02, y0: 0.80, x1: 0.98, y1: 0.99, scale: 1.5)
+  let req = VNRecognizeTextRequest()
+  req.recognitionLevel = .accurate
+  req.usesLanguageCorrection = false
+  req.minimumTextHeight = 0.0
 
-// Detect exact y of the bottom subheader line ("Film Title" / "Box Office" / "Admissions")
-var tableTopY = 0.845
-if let filmHeader = headerBoxes.first(where: { $0.text.lowercased().contains("film title") }) {
-  tableTopY = filmHeader.y - 0.008
+  let handler = VNImageRequestHandler(cgImage: scaled, options: [:])
+  try? handler.perform([req])
+  return (req.results ?? [])
+    .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+    .filter { !$0.isEmpty }
+    .joined(separator: " ")
 }
 
-// Only keep header boxes strictly above tableTopY so row 1 is never merged with Distrib.
-collected.append(contentsOf: headerBoxes.filter { ($0.y + $0.h / 2.0) >= tableTopY })
+// Pass 1a: Header zone
+let headerAll = try recognizeRegion(x0: 0.02, y0: 0.80, x1: 0.98, y1: 0.99, scale: 1.5)
+var tableTopY = 0.845
+if let filmHeader = headerAll.first(where: { $0.text.lowercased().contains("film title") }) {
+  tableTopY = filmHeader.y - 0.008
+}
+let headerBoxes = headerAll.filter { ($0.y + $0.h / 2.0) >= tableTopY }
 
-// 2. Non-slicing column-aligned bands across overlapping horizontal strips down to y=0.002
+// Pass 1b: Scan Film Title column (0.102..0.233) across 5 strips to discover all 50 row Y centers
 let yBands: [(Double, Double)] = [
   (max(0.002, tableTopY - 0.19), tableTopY),
   (max(0.002, tableTopY - 0.37), max(0.02, tableTopY - 0.17)),
@@ -132,45 +184,83 @@ let yBands: [(Double, Double)] = [
   (0.002, max(0.04, tableTopY - 0.71))
 ]
 
-// Exact vertical column boundaries that never slice through numbers or separate columns
-let xBands: [(Double, Double)] = [
-  (0.032, 0.100), // # + Last Week End
-  (0.100, 0.233), // Film Title (isolated from Distrib.)
-  (0.234, 0.365), // Distrib. + Nat. + Weeks In Release
-  (0.365, 0.511), // This Week End + % Change
-  (0.511, 0.675), // CINEMAS (This Week, Avg, Last Week, Change)
-  (0.675, 0.786), // Last Week End
-  (0.786, 0.985)  // TOTALS To DATE + Release Date
-]
-
+var titleHits: [OcrBox] = []
 for (y0, y1) in yBands {
   if y1 <= y0 + 0.01 { continue }
-  for (x0, x1) in xBands {
-    collected.append(contentsOf: try recognizeRegion(x0: x0, y0: y0, x1: x1, y1: y1, scale: 1.8))
-  }
+  titleHits.append(contentsOf: try recognizeRegion(x0: 0.102, y0: y0, x1: 0.233, y1: y1, scale: 1.8))
 }
 
-// Deduplicate overlapping y-band hits
-var deduped: [OcrBox] = []
-for item in collected {
-  let cx = item.x + item.w / 2.0
+titleHits.sort { ($0.y + $0.h / 2.0) > ($1.y + $1.h / 2.0) }
+var uniqueTitles: [OcrBox] = []
+for item in titleHits {
   let cy = item.y + item.h / 2.0
-  let duplicateIdx = deduped.firstIndex { existing in
-    let ex = existing.x + existing.w / 2.0
-    let ey = existing.y + existing.h / 2.0
-    return abs(cx - ex) < 0.015 && abs(cy - ey) < 0.0055
-  }
-  if let idx = duplicateIdx {
-    if item.text.count > deduped[idx].text.count {
-      deduped[idx] = item
+  if let idx = uniqueTitles.firstIndex(where: { abs(($0.y + $0.h / 2.0) - cy) < 0.0075 }) {
+    if item.text.count > uniqueTitles[idx].text.count {
+      uniqueTitles[idx] = item
     }
   } else {
-    deduped.append(item)
+    uniqueTitles.append(item)
   }
 }
 
+let rowTargets = Array(uniqueTitles.prefix(50))
+var parsedBuffer = [RawRow?](repeating: nil, count: rowTargets.count)
+let bufferLock = NSLock()
+let halfRowH = 0.0072
+
+DispatchQueue.concurrentPerform(iterations: rowTargets.count) { idx in
+  let titleBox = rowTargets[idx]
+  let cy = titleBox.y + titleBox.h / 2.0
+  let y0 = max(0.001, cy - halfRowH)
+  let y1 = min(tableTopY, cy + halfRowH)
+
+  let pos = recognizeCell(x0: 0.034, y0: y0, x1: 0.067, y1: y1)
+  let prevPos = recognizeCell(x0: 0.068, y0: y0, x1: 0.099, y1: y1)
+  let distNat = recognizeCell(x0: 0.234, y0: y0, x1: 0.327, y1: y1)
+  let weeksLabel = recognizeCell(x0: 0.327, y0: y0, x1: 0.364, y1: y1)
+  let colA = recognizeCell(x0: 0.364, y0: y0, x1: 0.423, y1: y1)
+  let colB = recognizeCell(x0: 0.426, y0: y0, x1: 0.478, y1: y1)
+  let pctChange = recognizeCell(x0: 0.478, y0: y0, x1: 0.511, y1: y1)
+  let cinemas = recognizeCell(x0: 0.511, y0: y0, x1: 0.558, y1: y1)
+  let avgPerCinema = recognizeCell(x0: 0.558, y0: y0, x1: 0.600, y1: y1)
+  let prevCinemas = recognizeCell(x0: 0.600, y0: y0, x1: 0.640, y1: y1)
+  let cinemaDelta = recognizeCell(x0: 0.640, y0: y0, x1: 0.675, y1: y1)
+  let prevColA = recognizeCell(x0: 0.675, y0: y0, x1: 0.733, y1: y1)
+  let prevColB = recognizeCell(x0: 0.733, y0: y0, x1: 0.788, y1: y1)
+  let allColA = recognizeCell(x0: 0.788, y0: y0, x1: 0.851, y1: y1)
+  let allColB = recognizeCell(x0: 0.851, y0: y0, x1: 0.910, y1: y1)
+  let releaseDate = recognizeCell(x0: 0.911, y0: y0, x1: 0.975, y1: y1)
+
+  let row = RawRow(
+    cy: cy,
+    pos: pos,
+    prevPos: prevPos,
+    titolo: titleBox.text,
+    distNat: distNat,
+    weeksLabel: weeksLabel,
+    colA: colA,
+    colB: colB,
+    pctChange: pctChange,
+    cinemas: cinemas,
+    avgPerCinema: avgPerCinema,
+    prevCinemas: prevCinemas,
+    cinemaDelta: cinemaDelta,
+    prevColA: prevColA,
+    prevColB: prevColB,
+    allColA: allColA,
+    allColB: allColB,
+    releaseDate: releaseDate
+  )
+
+  bufferLock.lock()
+  parsedBuffer[idx] = row
+  bufferLock.unlock()
+}
+
+let parsedRows = parsedBuffer.compactMap { $0 }
+let output = OcrDocument(header: headerBoxes, rows: parsedRows)
 let encoder = JSONEncoder()
-let data = try encoder.encode(deduped)
+let data = try encoder.encode(output)
 if let jsonStr = String(data: data, encoding: .utf8) {
   print(jsonStr)
 }

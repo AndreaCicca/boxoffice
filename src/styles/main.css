@@ -119,6 +119,65 @@ body {
   color: var(--ink-secondary);
 }
 
+.masthead-right {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.mode-switcher {
+  display: inline-flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mode-btn {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 5px 0;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-variation-settings: 'opsz' 16, 'wdth' 94, 'wght' 500;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.mode-btn:hover {
+  color: var(--ink);
+}
+
+.mode-btn.active {
+  color: var(--ink);
+  border-bottom-color: var(--vermilion);
+  font-variation-settings: 'opsz' 16, 'wdth' 100, 'wght' 700;
+}
+
+.pdf-source-link {
+  font-family: var(--font-mono);
+  font-size: 0.77rem;
+  color: var(--vermilion);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.col-top50-only {
+  display: none;
+}
+
+body.mode-top50 .col-top50-only {
+  display: table-cell;
+}
+
+body.mode-top50 .tab-group .col-top50-only,
+body.mode-top50 select .col-top50-only {
+  display: inline-block;
+}
+
 .live-status {
   display: inline-flex;
   align-items: center;

@@ -82,7 +82,16 @@ function pctChange(current, previous) {
   return ((current - previous) / previous) * 100;
 }
 
-function classifyFilm({ film, prevFilm, rankDelta, incassoDeltaPct, isPreview, isNewRelease, avgTicket, marketAvgTicket }) {
+function classifyFilm({
+  film,
+  hasPrevData,
+  rankDelta,
+  incassoDeltaPct,
+  isPreview,
+  isNewRelease,
+  avgTicket,
+  marketAvgTicket
+}) {
   if (film.pos === 1) {
     return {
       statusTag: 'Leader',
@@ -106,11 +115,11 @@ function classifyFilm({ film, prevFilm, rankDelta, incassoDeltaPct, isPreview, i
       verdict: 'Titolo al debutto nelle sale italiane in questo periodo.'
     };
   }
-  if (!prevFilm) {
+  if (!hasPrevData) {
     return {
       statusTag: 'New Entry',
       statusTone: 'cyan',
-      verdict: 'Entrato in Top 10 rispetto al periodo precedente.'
+      verdict: 'Nuovo ingresso in classifica nel periodo analizzato.'
     };
   }
   if (incassoDeltaPct !== null && incassoDeltaPct >= 20) {
@@ -159,6 +168,7 @@ function classifyFilm({ film, prevFilm, rankDelta, incassoDeltaPct, isPreview, i
  * Compute full market analytics, film metrics, aggregations, and highlights.
  */
 export function analyzeBoxOffice({
+  mode = 'top10',
   current = [],
   previous = [],
   dailySeries = [],
@@ -166,12 +176,14 @@ export function analyzeBoxOffice({
   to,
   prevFrom,
   prevTo,
-  apiUrl
+  pdfUrl = null
 }) {
   const daysCount = Math.max(1, diffDays(from, to) + 1);
   const totalIncasso = current.reduce((s, f) => s + f.incasso, 0);
   const totalPresenze = current.reduce((s, f) => s + f.presenze, 0);
   const avgTicket = totalPresenze > 0 ? totalIncasso / totalPresenze : 0;
+  const totalCinemas =
+    mode === 'top50' ? current.reduce((s, f) => s + (Number(f.cinemas) || 0), 0) : 0;
 
   const prevTotalIncasso = previous.reduce((s, f) => s + f.incasso, 0);
   const prevTotalPresenze = previous.reduce((s, f) => s + f.presenze, 0);
@@ -191,9 +203,32 @@ export function analyzeBoxOffice({
 
   const films = current.map((film) => {
     const prevFilm = prevMap.get(film.progFilm) || null;
-    const rankDelta = prevFilm ? prevFilm.pos - film.pos : null;
-    const filmIncassoDeltaPct = prevFilm ? pctChange(film.incasso, prevFilm.incasso) : null;
-    const filmPresenzeDeltaPct = prevFilm ? pctChange(film.presenze, prevFilm.presenze) : null;
+    const inlinePrevPos = mode === 'top50' && film.prevPos ? Number(film.prevPos) : null;
+    const inlinePrevIncasso =
+      mode === 'top50' && film.prevIncasso !== null && film.prevIncasso !== undefined
+        ? Number(film.prevIncasso)
+        : null;
+    const inlinePrevPresenze =
+      mode === 'top50' && film.prevPresenze !== null && film.prevPresenze !== undefined
+        ? Number(film.prevPresenze)
+        : null;
+
+    const effectivePrevPos = inlinePrevPos ?? (prevFilm ? prevFilm.pos : null);
+    const effectivePrevIncasso = inlinePrevIncasso ?? (prevFilm ? prevFilm.incasso : null);
+    const effectivePrevPresenze = inlinePrevPresenze ?? (prevFilm ? prevFilm.presenze : null);
+
+    const rankDelta = effectivePrevPos ? effectivePrevPos - film.pos : null;
+    let filmIncassoDeltaPct = null;
+    if (effectivePrevIncasso && effectivePrevIncasso > 0) {
+      filmIncassoDeltaPct = pctChange(film.incasso, effectivePrevIncasso);
+    } else if (mode === 'top50' && film.pctChange !== null && film.pctChange !== undefined) {
+      filmIncassoDeltaPct = Number(film.pctChange);
+    }
+    const filmPresenzeDeltaPct =
+      effectivePrevPresenze && effectivePrevPresenze > 0
+        ? pctChange(film.presenze, effectivePrevPresenze)
+        : null;
+
     const filmAvgTicket = film.presenze > 0 ? film.incasso / film.presenze : 0;
     const incassoShare = totalIncasso > 0 ? (film.incasso / totalIncasso) * 100 : 0;
     const presenzeShare = totalPresenze > 0 ? (film.presenze / totalPresenze) * 100 : 0;
@@ -222,9 +257,14 @@ export function analyzeBoxOffice({
       };
     });
 
+    const hasPrevData =
+      mode === 'top50'
+        ? Boolean(effectivePrevPos || effectivePrevIncasso || isNewRelease)
+        : Boolean(prevFilm || !hasPrevious);
+
     const classification = classifyFilm({
       film,
-      prevFilm,
+      hasPrevData,
       rankDelta,
       incassoDeltaPct: filmIncassoDeltaPct,
       isPreview,
@@ -235,13 +275,20 @@ export function analyzeBoxOffice({
 
     return {
       ...film,
+      cinemas: Number(film.cinemas) || 0,
+      avgPerCinema: Number(film.avgPerCinema) || 0,
+      prevCinemas: film.prevCinemas ?? null,
+      cinemaDelta: film.cinemaDelta ?? null,
       releaseIso,
       countryLabel: getCountryLabel(film.nazione),
-      prevPos: prevFilm ? prevFilm.pos : null,
-      prevIncasso: prevFilm ? prevFilm.incasso : null,
-      prevPresenze: prevFilm ? prevFilm.presenze : null,
+      prevPos: effectivePrevPos,
+      prevIncasso: effectivePrevIncasso,
+      prevPresenze: effectivePrevPresenze,
       rankDelta,
-      isNewEntry: !prevFilm && hasPrevious,
+      isNewEntry:
+        mode === 'top50'
+          ? !effectivePrevPos && !isNewRelease && !isPreview
+          : !prevFilm && hasPrevious,
       incassoDeltaPct: filmIncassoDeltaPct,
       presenzeDeltaPct: filmPresenzeDeltaPct,
       avgTicket: filmAvgTicket,
@@ -341,18 +388,26 @@ export function analyzeBoxOffice({
       .filter((f) => f.daysSinceRelease !== null && f.daysSinceRelease >= 0)
       .sort((a, b) => b.daysSinceRelease - a.daysSinceRelease)[0] || null;
   const highestCumulative = [...films].sort((a, b) => b.allIncasso - a.allIncasso)[0] || null;
-  const highestAvgTicket = [...films].sort((a, b) => b.avgTicket - a.avgTicket)[0] || null;
-  const lowestAvgTicket = [...films].sort((a, b) => a.avgTicket - b.avgTicket)[0] || null;
+  const validTicketFilms = films.filter((f) => f.presenze > 0 && f.avgTicket > 0);
+  const highestAvgTicket = [...validTicketFilms].sort((a, b) => b.avgTicket - a.avgTicket)[0] || null;
+  const lowestAvgTicket = [...validTicketFilms].sort((a, b) => a.avgTicket - b.avgTicket)[0] || null;
   const topDistributor = byDistributor[0] || null;
+  const bestAvgPerCinema =
+    mode === 'top50'
+      ? [...films].filter((f) => f.cinemas >= 5).sort((a, b) => b.avgPerCinema - a.avgPerCinema)[0] ||
+        [...films].sort((a, b) => b.avgPerCinema - a.avgPerCinema)[0] ||
+        null
+      : null;
 
   return {
     meta: {
+      mode,
       from,
       to,
       prevFrom,
       prevTo,
       daysCount,
-      apiUrl,
+      pdfUrl,
       hasPrevious,
       filmCount: films.length
     },
@@ -360,6 +415,7 @@ export function analyzeBoxOffice({
       totalIncasso,
       totalPresenze,
       avgTicket,
+      totalCinemas,
       prevTotalIncasso,
       prevTotalPresenze,
       prevAvgTicket,
@@ -385,7 +441,8 @@ export function analyzeBoxOffice({
       highestCumulative,
       highestAvgTicket,
       lowestAvgTicket,
-      topDistributor
+      topDistributor,
+      bestAvgPerCinema
     }
   };
 }
