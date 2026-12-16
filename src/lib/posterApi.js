@@ -1,10 +1,13 @@
 import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.js';
 
-const CACHE_PREFIX = 'bo_posters_v1:';
+const CACHE_PREFIX = 'bo_posters_v2:';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const SUGGESTION_BASE = 'https://v3.sg.media-imdb.com/suggestion/x';
+const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
+const PROXY_ENDPOINT = '/api/imdb-suggest';
 
 const memoryCache = new Map();
+const jsonpInFlight = new Map();
+let proxyStatus = 'unknown';
 
 function normalizeKey(film) {
   const title = String(film.titolo || '')
@@ -18,7 +21,7 @@ function normalizeKey(film) {
 function readCache(key) {
   const now = Date.now();
   const mem = memoryCache.get(key);
-  if (mem && now - mem.ts < CACHE_TTL_MS) {
+  if (mem && now - mem.ts < (mem.ttl ?? CACHE_TTL_MS)) {
     return mem.value;
   }
   if (typeof localStorage !== 'undefined') {
@@ -26,7 +29,7 @@ function readCache(key) {
       const raw = localStorage.getItem(CACHE_PREFIX + key);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && now - parsed.ts < CACHE_TTL_MS && parsed.value) {
+        if (parsed && now - parsed.ts < (parsed.ttl ?? CACHE_TTL_MS) && parsed.value) {
           memoryCache.set(key, parsed);
           return parsed.value;
         }
@@ -39,11 +42,14 @@ function readCache(key) {
 }
 
 function writeCache(key, value) {
-  const entry = { ts: Date.now(), value };
+  const hasPoster = Boolean(value?.posterUrl);
+  const ttl = hasPoster ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS;
+  const entry = { ts: Date.now(), ttl, value };
   memoryCache.set(key, entry);
-  if (typeof localStorage !== 'undefined') {
+
+  if (hasPoster && typeof localStorage !== 'undefined') {
     try {
-      localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
+      localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ ts: entry.ts, value }));
     } catch {
       // Ignore quota errors
     }
@@ -65,9 +71,16 @@ function buildQueryCandidates(rawTitle) {
   // Extract parenthetical original title if present and >= 4 chars (e.g. (EBENEZER), (FOCKER-IN-LAW))
   const parenMatch = rawTitle.match(/\(([^)]+)\)/);
   const parenText = parenMatch ? parenMatch[1].trim() : '';
-  const withoutParen = rawTitle.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  // Strip both closed and truncated unclosed parentheticals from Top 50 PDF titles
+  const withoutParen = rawTitle.replace(/\([^)]*\)?/g, ' ').replace(/\s+/g, ' ').trim();
+  const withoutAnniversary = withoutParen
+    .replace(/\s*[-–—]\s*\d+(?:st|nd|rd|th|°)?\s+anniversar\w*.*$/i, '')
+    .trim();
 
-  // 1. Clean title without parenthetical suffix
+  // 1. Clean base title without anniversary suffix or parentheticals
+  if (withoutAnniversary.length >= 2) {
+    add(withoutAnniversary);
+  }
   add(withoutParen);
 
   // 2. Parenthetical original title when meaningful (skip truncated fragments < 4 chars)
@@ -81,10 +94,13 @@ function buildQueryCandidates(rawTitle) {
     add(prefix);
   }
 
-  // 4. First 3-4 words fallback for truncated Top 50 titles
+  // 4. First 3-word and 2-word fallbacks for truncated Top 50 titles and JSONP lookups
   const words = withoutParen.split(' ').filter(Boolean);
   if (words.length >= 4) {
     add(words.slice(0, 3).join(' '));
+  }
+  if (words.length >= 3) {
+    add(words.slice(0, 2).join(' '));
   }
 
   return candidates;
@@ -99,12 +115,20 @@ function rewriteAmazonImageUrl(url, width) {
   );
 }
 
+function extractItemImageUrl(item) {
+  if (!item?.i) return '';
+  if (typeof item.i.imageUrl === 'string') return item.i.imageUrl;
+  if (Array.isArray(item.i) && typeof item.i[0] === 'string') return item.i[0];
+  return '';
+}
+
 function scoreCandidate(item, targetYear) {
-  if (!item?.i?.imageUrl) return -1000;
-  let score = 0;
-  const id = String(item.id || '');
+  const imageUrl = extractItemImageUrl(item);
+  const id = String(item?.id || '');
+  if (!imageUrl || !id.startsWith('tt')) return -1000;
+
+  let score = 40;
   const qid = String(item.qid || '');
-  if (id.startsWith('tt')) score += 40;
   if (qid === 'movie' || qid === 'feature') score += 30;
   else if (qid === 'tvSeries' || qid === 'tvMiniSeries') score -= 25;
 
@@ -122,24 +146,141 @@ function scoreCandidate(item, targetYear) {
   return score;
 }
 
+function toJsonpSlug(query) {
+  const normalized = String(query || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!normalized) return '';
+  const slug = normalized.split(' ').filter(Boolean).slice(0, 2).join('_');
+  if (slug.length < 2 || !/^[a-z0-9]/.test(slug)) return '';
+  return slug;
+}
+
+function fetchSuggestionsViaJsonp(query, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  const slug = toJsonpSlug(query);
+  if (!slug) return Promise.resolve([]);
+
+  let shared = jsonpInFlight.get(slug);
+  if (!shared) {
+    shared = new Promise((resolve) => {
+      const cbName = `imdb$${slug}`;
+      const script = document.createElement('script');
+      let settled = false;
+
+      const finish = (items) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (window[cbName]) {
+          try {
+            delete window[cbName];
+          } catch {
+            window[cbName] = undefined;
+          }
+        }
+        script.remove();
+        jsonpInFlight.delete(slug);
+        resolve(items);
+      };
+
+      const timer = setTimeout(() => finish([]), 6000);
+      window[cbName] = (payload) => {
+        finish(Array.isArray(payload?.d) ? payload.d : []);
+      };
+      script.async = true;
+      script.src = `https://v2.sg.media-imdb.com/suggests/${slug[0]}/${slug}.json`;
+      script.onerror = () => finish([]);
+      document.head.appendChild(script);
+    });
+    jsonpInFlight.set(slug, shared);
+  }
+
+  if (!signal) return shared;
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    shared.then(
+      (items) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(items);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function fetchSuggestionsViaProxy(query, signal) {
+  try {
+    const res = await fetch(`${PROXY_ENDPOINT}?q=${encodeURIComponent(query)}`, {
+      headers: { Accept: 'application/json' },
+      signal
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      proxyStatus = 'unavailable';
+      return null;
+    }
+    proxyStatus = 'available';
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.d) ? data.d : [];
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    if (proxyStatus === 'unknown') {
+      proxyStatus = 'unavailable';
+      return null;
+    }
+    return [];
+  }
+}
+
+async function fetchSuggestions(query, signal) {
+  if (proxyStatus !== 'unavailable') {
+    const viaProxy = await fetchSuggestionsViaProxy(query, signal);
+    if (viaProxy !== null) return viaProxy;
+  }
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    return fetchSuggestionsViaJsonp(query, signal);
+  }
+  return [];
+}
+
 async function lookupPosterUrl(film, signal) {
   const queries = buildQueryCandidates(film.titolo || '');
   const releaseYear = film.releaseIso ? Number(film.releaseIso.slice(0, 4)) : 2026;
   const targetYear = releaseYear >= 2024 ? releaseYear : 2026;
+  const triedSlugs = new Set();
 
   for (const q of queries) {
-    const encoded = encodeURIComponent(q.toLowerCase());
-    const res = await fetch(`${SUGGESTION_BASE}/${encoded}.json`, { signal });
-    if (!res.ok) continue;
-    const data = await res.json();
-    const list = Array.isArray(data?.d) ? data.d : [];
+    const slug = toJsonpSlug(q);
+    if (proxyStatus === 'unavailable') {
+      if (!slug || triedSlugs.has(slug)) continue;
+      triedSlugs.add(slug);
+    }
+
+    const wasUnknown = proxyStatus === 'unknown';
+    const list = await fetchSuggestions(q, signal);
+    if (wasUnknown && proxyStatus === 'unavailable' && slug) {
+      triedSlugs.add(slug);
+    }
+
     const ranked = list
-      .filter((x) => x?.i?.imageUrl)
+      .filter((x) => Boolean(extractItemImageUrl(x)))
       .map((x) => ({ item: x, score: scoreCandidate(x, targetYear) }))
       .sort((a, b) => b.score - a.score);
 
     if (ranked.length > 0 && ranked[0].score > 0) {
-      return ranked[0].item.i.imageUrl;
+      return extractItemImageUrl(ranked[0].item);
     }
   }
   return null;
