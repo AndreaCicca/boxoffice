@@ -1,0 +1,20 @@
+{
+  "name": "cinetel-boxoffice",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dashboard interattiva e report automatico sul Box Office italiano dai dati live Cinetel",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "report": "node scripts/generate-report.mjs",
+    "sync:top50": "node scripts/sync-cinecitta-top50.mjs"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.7"
+  },
+  "devDependencies": {
+    "vite": "^6.0.11"
+  }
+}

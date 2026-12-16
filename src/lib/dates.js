@@ -1,0 +1,233 @@
+const IT_MONTHS_SHORT = [
+  'gen', 'feb', 'mar', 'apr', 'mag', 'giu',
+  'lug', 'ago', 'set', 'ott', 'nov', 'dic'
+];
+
+const IT_MONTHS_LONG = [
+  'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
+  'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'
+];
+
+const IT_WEEKDAYS_SHORT = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+
+/**
+ * Format a Date object as YYYY-MM-DD in local time (avoiding UTC midnight shifts).
+ * @param {Date} date
+ * @returns {string}
+ */
+export function formatIsoDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Return today's date as YYYY-MM-DD in local time.
+ * @returns {string}
+ */
+export function todayIsoDate() {
+  return formatIsoDate(new Date());
+}
+
+/**
+ * Parse a YYYY-MM-DD or ISO timestamp string into a local Date at noon to avoid DST edge cases.
+ * @param {string} iso
+ * @returns {Date}
+ */
+export function parseIsoDate(iso) {
+  const datePart = String(iso).slice(0, 10);
+  const [y, m, d] = datePart.split('-').map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+/**
+ * Validate YYYY-MM-DD format and calendar validity.
+ * @param {string} iso
+ * @returns {boolean}
+ */
+export function isValidIsoDate(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return false;
+  const parsed = parseIsoDate(iso);
+  return formatIsoDate(parsed) === iso;
+}
+
+/**
+ * Add signed days to a YYYY-MM-DD string.
+ * @param {string} iso
+ * @param {number} delta
+ * @returns {string}
+ */
+export function addDays(iso, delta) {
+  const d = parseIsoDate(iso);
+  d.setDate(d.getDate() + delta);
+  return formatIsoDate(d);
+}
+
+/**
+ * Compute signed difference in calendar days (toIso - fromIso).
+ * @param {string} fromIso
+ * @param {string} toIso
+ * @returns {number}
+ */
+export function diffDays(fromIso, toIso) {
+  const a = parseIsoDate(fromIso);
+  const b = parseIsoDate(toIso);
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
+/**
+ * Format YYYY-MM-DD as "10 dic 2026".
+ * @param {string} iso
+ * @returns {string}
+ */
+export function formatItalianDate(iso) {
+  const d = parseIsoDate(iso);
+  return `${d.getDate()} ${IT_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/**
+ * Format YYYY-MM-DD as "10 dic" (compact axis label) or with weekday.
+ * @param {string} iso
+ * @param {boolean} withWeekday
+ * @returns {string}
+ */
+export function formatItalianDayShort(iso, withWeekday = false) {
+  const d = parseIsoDate(iso);
+  const base = `${d.getDate()} ${IT_MONTHS_SHORT[d.getMonth()]}`;
+  return withWeekday ? `${IT_WEEKDAYS_SHORT[d.getDay()]} ${base}` : base;
+}
+
+/**
+ * Format YYYY-MM-DD as "10 dicembre 2026".
+ * @param {string} iso
+ * @returns {string}
+ */
+export function formatItalianDateLong(iso) {
+  const d = parseIsoDate(iso);
+  return `${d.getDate()} ${IT_MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/**
+ * Format an inclusive range cleanly in Italian.
+ * @param {string} fromIso
+ * @param {string} toIso
+ * @returns {string}
+ */
+export function formatItalianRange(fromIso, toIso) {
+  if (fromIso === toIso) {
+    return formatItalianDateLong(fromIso);
+  }
+  const a = parseIsoDate(fromIso);
+  const b = parseIsoDate(toIso);
+  if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) {
+    return `${a.getDate()}–${b.getDate()} ${IT_MONTHS_LONG[b.getMonth()]} ${b.getFullYear()}`;
+  }
+  if (a.getFullYear() === b.getFullYear()) {
+    return `${a.getDate()} ${IT_MONTHS_LONG[a.getMonth()]} – ${b.getDate()} ${IT_MONTHS_LONG[b.getMonth()]} ${b.getFullYear()}`;
+  }
+  return `${formatItalianDateLong(fromIso)} – ${formatItalianDateLong(toIso)}`;
+}
+
+/**
+ * Return the immediately preceding period of identical inclusive day count.
+ * @param {string} fromIso
+ * @param {string} toIso
+ * @returns {{ prevFrom: string, prevTo: string, daysCount: number }}
+ */
+export function getPreviousPeriod(fromIso, toIso) {
+  const daysCount = Math.max(1, diffDays(fromIso, toIso) + 1);
+  const prevTo = addDays(fromIso, -1);
+  const prevFrom = addDays(prevTo, -(daysCount - 1));
+  return { prevFrom, prevTo, daysCount };
+}
+
+/**
+ * Compute the most recent Italian cinema weekend (Thursday-Sunday) on or before latestIso.
+ * If latestIso is Thu/Fri/Sat/Sun, returns Thursday..latestIso (current active weekend).
+ * If latestIso is Mon/Tue/Wed, returns the immediately preceding Thu..Sun weekend.
+ * @param {string} latestIso
+ * @returns {{ from: string, to: string }}
+ */
+export function getLastWeekendRange(latestIso) {
+  const d = parseIsoDate(latestIso);
+  const day = d.getDay(); // 0=Sun, 1=Mon, ..., 4=Thu, 5=Fri, 6=Sat
+  if (day >= 4) {
+    return {
+      from: addDays(latestIso, -(day - 4)),
+      to: latestIso
+    };
+  }
+  if (day === 0) {
+    return {
+      from: addDays(latestIso, -3),
+      to: latestIso
+    };
+  }
+  // Mon (1), Tue (2), Wed (3) -> previous Sun is -day, previous Thu is -(day + 3)
+  return {
+    from: addDays(latestIso, -(day + 3)),
+    to: addDays(latestIso, -day)
+  };
+}
+
+/**
+ * Return Monday of latestIso's week through latestIso ("Settimana Corrente" on Cinetel homepage).
+ * @param {string} latestIso
+ * @returns {{ from: string, to: string }}
+ */
+export function getCurrentWeekRange(latestIso) {
+  const d = parseIsoDate(latestIso);
+  const day = d.getDay(); // 0=Sun, 1=Mon, ...
+  const offsetFromMonday = day === 0 ? 6 : day - 1;
+  return {
+    from: addDays(latestIso, -offsetFromMonday),
+    to: latestIso
+  };
+}
+
+/**
+ * Return Jan 1 of latestIso's year through latestIso ("Anno Corrente" on Cinetel homepage).
+ * @param {string} latestIso
+ * @returns {{ from: string, to: string }}
+ */
+export function getCurrentYearRange(latestIso) {
+  return {
+    from: `${latestIso.slice(0, 4)}-01-01`,
+    to: latestIso
+  };
+}
+
+/**
+ * Shift a YYYY-MM-DD date by deltaYears (clamping Feb 29 to Feb 28 if needed).
+ * @param {string} iso
+ * @param {number} deltaYears
+ * @returns {string}
+ */
+export function shiftYearIso(iso, deltaYears) {
+  const d = parseIsoDate(iso);
+  const targetYear = d.getFullYear() + deltaYears;
+  const month = d.getMonth();
+  const day = d.getDate();
+  const shifted = new Date(targetYear, month, day, 12, 0, 0, 0);
+  if (shifted.getMonth() !== month) {
+    return formatIsoDate(new Date(targetYear, month + 1, 0, 12, 0, 0, 0));
+  }
+  return formatIsoDate(shifted);
+}
+
+/**
+ * Enumerate every YYYY-MM-DD date from fromIso through toIso inclusive.
+ * @param {string} fromIso
+ * @param {string} toIso
+ * @returns {string[]}
+ */
+export function enumerateDates(fromIso, toIso) {
+  const total = diffDays(fromIso, toIso);
+  if (total < 0) return [];
+  const list = [];
+  for (let i = 0; i <= total; i += 1) {
+    list.push(addDays(fromIso, i));
+  }
+  return list;
+}

@@ -1,0 +1,80 @@
+[
+  {
+    "id": "2026-12-03_2026-12-06",
+    "from": "2026-12-03",
+    "to": "2026-12-06",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/12/link.pdf",
+    "publishedDate": "2026-12-07",
+    "filmCount": 50,
+    "totalIncasso": 7181289,
+    "totalPresenze": 939941,
+    "totalCinemas": 5838,
+    "leaderTitle": "SUCCEDERA' QUESTA NOTTE",
+    "admissionsFirst": true
+  },
+  {
+    "id": "2026-11-26_2026-11-29",
+    "from": "2026-11-26",
+    "to": "2026-11-29",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/11/link-4.pdf",
+    "publishedDate": "2026-11-30",
+    "filmCount": 50,
+    "totalIncasso": 9327628,
+    "totalPresenze": 1192952,
+    "totalCinemas": 5086,
+    "leaderTitle": "HUNGER GAMES L'ALBA SULL",
+    "admissionsFirst": false
+  },
+  {
+    "id": "2026-11-19_2026-11-22",
+    "from": "2026-11-19",
+    "to": "2026-11-22",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/11/link-3.pdf",
+    "publishedDate": "2026-11-23",
+    "filmCount": 50,
+    "totalIncasso": 10189339,
+    "totalPresenze": 1271206,
+    "totalCinemas": 5185,
+    "leaderTitle": "HUNGER GAMES L'ALBA SULL",
+    "admissionsFirst": false
+  },
+  {
+    "id": "2026-11-12_2026-11-15",
+    "from": "2026-11-12",
+    "to": "2026-11-15",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/11/link-2.pdf",
+    "publishedDate": "2026-11-22",
+    "filmCount": 50,
+    "totalIncasso": 9708484,
+    "totalPresenze": 1251325,
+    "totalCinemas": 5316,
+    "leaderTitle": "SCROOGE E GLI SPIRITI DEL A",
+    "admissionsFirst": false
+  },
+  {
+    "id": "2026-11-05_2026-11-08",
+    "from": "2026-11-05",
+    "to": "2026-11-08",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/11/link-1.pdf",
+    "publishedDate": "2026-11-09",
+    "filmCount": 50,
+    "totalIncasso": 7821863,
+    "totalPresenze": 957483,
+    "totalCinemas": 5243,
+    "leaderTitle": "SE DOMANI NON TORNO",
+    "admissionsFirst": false
+  },
+  {
+    "id": "2026-10-29_2026-11-01",
+    "from": "2026-10-29",
+    "to": "2026-11-01",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/11/link.pdf",
+    "publishedDate": "2026-11-02",
+    "filmCount": 50,
+    "totalIncasso": 6972664,
+    "totalPresenze": 875853,
+    "totalCinemas": 5650,
+    "leaderTitle": "DIO RIDE",
+    "admissionsFirst": false
+  }
+]

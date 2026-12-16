@@ -1,0 +1,391 @@
+import { addDays, diffDays } from './dates.js';
+
+const COUNTRY_NAMES = {
+  ITA: 'Italia',
+  COP: 'Co-produzione',
+  USA: 'Stati Uniti',
+  GBR: 'Regno Unito',
+  FRA: 'Francia',
+  JPN: 'Giappone',
+  DEU: 'Germania',
+  ESP: 'Spagna',
+  CAN: 'Canada',
+  AUS: 'Australia',
+  BEL: 'Belgio',
+  KOR: 'Corea del Sud',
+  CHN: 'Cina',
+  IND: 'India',
+  IRL: 'Irlanda',
+  SWE: 'Svezia',
+  DNK: 'Danimarca',
+  NOR: 'Norvegia',
+  POL: 'Polonia',
+  MEX: 'Messico',
+  ARG: 'Argentina',
+  BRA: 'Brasile'
+};
+
+export function getCountryLabel(code) {
+  const normalized = String(code || '').toUpperCase();
+  return COUNTRY_NAMES[normalized] || normalized || 'Altro';
+}
+
+const eurFmt = new Intl.NumberFormat('it-IT', {
+  style: 'currency',
+  currency: 'EUR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+});
+
+const eurCompactFmt = new Intl.NumberFormat('it-IT', {
+  style: 'currency',
+  currency: 'EUR',
+  maximumFractionDigits: 0
+});
+
+const intFmt = new Intl.NumberFormat('it-IT', {
+  maximumFractionDigits: 0
+});
+
+const pctFmt = new Intl.NumberFormat('it-IT', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1
+});
+
+export function formatEur(value, compact = false) {
+  const n = Number(value) || 0;
+  return compact ? eurCompactFmt.format(n) : eurFmt.format(n);
+}
+
+export function formatInt(value) {
+  return intFmt.format(Math.round(Number(value) || 0));
+}
+
+export function formatPct(value) {
+  return `${pctFmt.format(Number(value) || 0)}%`;
+}
+
+export function formatSignedPct(value) {
+  if (value === null || value === undefined || Number.isNaN(value)) return 'n.d.';
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${pctFmt.format(value)}%`;
+}
+
+export function formatSignedEur(value) {
+  if (value === null || value === undefined || Number.isNaN(value)) return 'n.d.';
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${eurFmt.format(value)}`;
+}
+
+function pctChange(current, previous) {
+  if (!previous || previous <= 0) return null;
+  return ((current - previous) / previous) * 100;
+}
+
+function classifyFilm({ film, prevFilm, rankDelta, incassoDeltaPct, isPreview, isNewRelease, avgTicket, marketAvgTicket }) {
+  if (film.pos === 1) {
+    return {
+      statusTag: 'Leader',
+      statusTone: 'gold',
+      verdict: isNewRelease
+        ? 'Debutto direttamente al comando della classifica per presenze.'
+        : 'Guida la Top 10 nel periodo analizzato.'
+    };
+  }
+  if (isPreview) {
+    return {
+      statusTag: 'Anteprima',
+      statusTone: 'violet',
+      verdict: 'Proiezioni in anteprima prima della data di uscita ufficiale.'
+    };
+  }
+  if (isNewRelease) {
+    return {
+      statusTag: 'Nuova uscita',
+      statusTone: 'cyan',
+      verdict: 'Titolo al debutto nelle sale italiane in questo periodo.'
+    };
+  }
+  if (!prevFilm) {
+    return {
+      statusTag: 'New Entry',
+      statusTone: 'cyan',
+      verdict: 'Entrato in Top 10 rispetto al periodo precedente.'
+    };
+  }
+  if (incassoDeltaPct !== null && incassoDeltaPct >= 20) {
+    return {
+      statusTag: 'In forte crescita',
+      statusTone: 'emerald',
+      verdict: `Incassi in netto aumento (${formatSignedPct(incassoDeltaPct)}) rispetto al periodo precedente.`
+    };
+  }
+  if (rankDelta !== null && rankDelta >= 2) {
+    return {
+      statusTag: 'In rimonta',
+      statusTone: 'emerald',
+      verdict: `Guadagna ${rankDelta} posizioni in classifica.`
+    };
+  }
+  if (avgTicket > marketAvgTicket * 1.2) {
+    return {
+      statusTag: 'Prezzo premium',
+      statusTone: 'amber',
+      verdict: `Biglietto medio elevato (${formatEur(avgTicket)}), trainato da eventi o sale premium.`
+    };
+  }
+  if (incassoDeltaPct !== null && incassoDeltaPct <= -25) {
+    return {
+      statusTag: 'In flessione',
+      statusTone: 'rose',
+      verdict: `Flessione del ${formatPct(Math.abs(incassoDeltaPct))} rispetto al periodo precedente.`
+    };
+  }
+  if (incassoDeltaPct !== null && incassoDeltaPct >= -10) {
+    return {
+      statusTag: 'In tenuta',
+      statusTone: 'slate',
+      verdict: 'Buona stabilità di pubblico rispetto al periodo precedente.'
+    };
+  }
+  return {
+    statusTag: 'In calo',
+    statusTone: 'slate',
+    verdict: 'Normale fisiologico rallentamento nel ciclo di programmazione.'
+  };
+}
+
+/**
+ * Compute full market analytics, film metrics, aggregations, and highlights.
+ */
+export function analyzeBoxOffice({
+  current = [],
+  previous = [],
+  dailySeries = [],
+  from,
+  to,
+  prevFrom,
+  prevTo,
+  apiUrl
+}) {
+  const daysCount = Math.max(1, diffDays(from, to) + 1);
+  const totalIncasso = current.reduce((s, f) => s + f.incasso, 0);
+  const totalPresenze = current.reduce((s, f) => s + f.presenze, 0);
+  const avgTicket = totalPresenze > 0 ? totalIncasso / totalPresenze : 0;
+
+  const prevTotalIncasso = previous.reduce((s, f) => s + f.incasso, 0);
+  const prevTotalPresenze = previous.reduce((s, f) => s + f.presenze, 0);
+  const prevAvgTicket = prevTotalPresenze > 0 ? prevTotalIncasso / prevTotalPresenze : 0;
+
+  const hasPrevious = previous.length > 0 && prevTotalIncasso > 0;
+  const incassoDeltaPct = hasPrevious ? pctChange(totalIncasso, prevTotalIncasso) : null;
+  const presenzeDeltaPct = hasPrevious ? pctChange(totalPresenze, prevTotalPresenze) : null;
+  const avgTicketDeltaEur = hasPrevious ? avgTicket - prevAvgTicket : null;
+
+  const prevMap = new Map(previous.map((f) => [f.progFilm, f]));
+  const newReleaseWindowStart = addDays(from, -3);
+
+  const sortedByIncasso = [...current].sort((a, b) => b.incasso - a.incasso);
+  const top3Incasso = sortedByIncasso.slice(0, 3).reduce((s, f) => s + f.incasso, 0);
+  const top3IncassoShare = totalIncasso > 0 ? (top3Incasso / totalIncasso) * 100 : 0;
+
+  const films = current.map((film) => {
+    const prevFilm = prevMap.get(film.progFilm) || null;
+    const rankDelta = prevFilm ? prevFilm.pos - film.pos : null;
+    const filmIncassoDeltaPct = prevFilm ? pctChange(film.incasso, prevFilm.incasso) : null;
+    const filmPresenzeDeltaPct = prevFilm ? pctChange(film.presenze, prevFilm.presenze) : null;
+    const filmAvgTicket = film.presenze > 0 ? film.incasso / film.presenze : 0;
+    const incassoShare = totalIncasso > 0 ? (film.incasso / totalIncasso) * 100 : 0;
+    const presenzeShare = totalPresenze > 0 ? (film.presenze / totalPresenze) * 100 : 0;
+
+    const releaseIso = film.primaProg ? film.primaProg.slice(0, 10) : '';
+    const isPreview = film.anteprima || (releaseIso && releaseIso > to);
+    const daysSinceRelease = releaseIso ? diffDays(releaseIso, to) : null;
+    const weeksInTheaters =
+      daysSinceRelease !== null && daysSinceRelease >= 0
+        ? Math.floor(daysSinceRelease / 7) + 1
+        : null;
+    const isNewRelease = Boolean(
+      !isPreview && releaseIso && releaseIso >= newReleaseWindowStart && releaseIso <= to
+    );
+
+    const periodShareOfCumulative =
+      film.allIncasso > 0 ? Math.min(100, (film.incasso / film.allIncasso) * 100) : 0;
+
+    const dailyHistory = dailySeries.map((day) => {
+      const match = day.items.find((d) => d.progFilm === film.progFilm);
+      return {
+        date: day.date,
+        incasso: match ? match.incasso : 0,
+        presenze: match ? match.presenze : 0,
+        pos: match ? match.pos : null
+      };
+    });
+
+    const classification = classifyFilm({
+      film,
+      prevFilm,
+      rankDelta,
+      incassoDeltaPct: filmIncassoDeltaPct,
+      isPreview,
+      isNewRelease,
+      avgTicket: filmAvgTicket,
+      marketAvgTicket: avgTicket
+    });
+
+    return {
+      ...film,
+      releaseIso,
+      countryLabel: getCountryLabel(film.nazione),
+      prevPos: prevFilm ? prevFilm.pos : null,
+      prevIncasso: prevFilm ? prevFilm.incasso : null,
+      prevPresenze: prevFilm ? prevFilm.presenze : null,
+      rankDelta,
+      isNewEntry: !prevFilm && hasPrevious,
+      incassoDeltaPct: filmIncassoDeltaPct,
+      presenzeDeltaPct: filmPresenzeDeltaPct,
+      avgTicket: filmAvgTicket,
+      incassoShare,
+      presenzeShare,
+      daysSinceRelease,
+      weeksInTheaters,
+      isPreview,
+      isNewRelease,
+      periodShareOfCumulative,
+      dailyHistory,
+      ...classification
+    };
+  });
+
+  // Aggregations: Distributors
+  const distMap = new Map();
+  for (const f of films) {
+    const existing = distMap.get(f.distribuzione) || {
+      name: f.distribuzione,
+      incasso: 0,
+      presenze: 0,
+      filmCount: 0,
+      titles: []
+    };
+    existing.incasso += f.incasso;
+    existing.presenze += f.presenze;
+    existing.filmCount += 1;
+    existing.titles.push(f.titolo);
+    distMap.set(f.distribuzione, existing);
+  }
+  const byDistributor = [...distMap.values()]
+    .map((d) => ({
+      ...d,
+      sharePct: totalIncasso > 0 ? (d.incasso / totalIncasso) * 100 : 0
+    }))
+    .sort((a, b) => b.incasso - a.incasso);
+
+  // Aggregations: Countries
+  const countryMap = new Map();
+  for (const f of films) {
+    const existing = countryMap.get(f.nazione) || {
+      code: f.nazione,
+      label: getCountryLabel(f.nazione),
+      incasso: 0,
+      presenze: 0,
+      filmCount: 0
+    };
+    existing.incasso += f.incasso;
+    existing.presenze += f.presenze;
+    existing.filmCount += 1;
+    countryMap.set(f.nazione, existing);
+  }
+  const byCountry = [...countryMap.values()]
+    .map((c) => ({
+      ...c,
+      sharePct: totalIncasso > 0 ? (c.incasso / totalIncasso) * 100 : 0
+    }))
+    .sort((a, b) => b.incasso - a.incasso);
+
+  const itaFilms = films.filter((f) => f.nazione === 'ITA');
+  const copFilms = films.filter((f) => f.nazione === 'COP');
+  const itaPlusCopIncasso = [...itaFilms, ...copFilms].reduce((s, f) => s + f.incasso, 0);
+  const itaPlusCopPresenze = [...itaFilms, ...copFilms].reduce((s, f) => s + f.presenze, 0);
+  const pureItaIncasso = itaFilms.reduce((s, f) => s + f.incasso, 0);
+
+  const italianShare = {
+    filmCount: itaFilms.length + copFilms.length,
+    pureItaCount: itaFilms.length,
+    copCount: copFilms.length,
+    incasso: itaPlusCopIncasso,
+    presenze: itaPlusCopPresenze,
+    incassoPct: totalIncasso > 0 ? (itaPlusCopIncasso / totalIncasso) * 100 : 0,
+    presenzePct: totalPresenze > 0 ? (itaPlusCopPresenze / totalPresenze) * 100 : 0,
+    pureItaIncassoPct: totalIncasso > 0 ? (pureItaIncasso / totalIncasso) * 100 : 0
+  };
+
+  // Key highlights
+  const leaderByPresenze = films[0] || null;
+  const leaderByIncasso = [...films].sort((a, b) => b.incasso - a.incasso)[0] || null;
+  const splitLeaders = Boolean(
+    leaderByPresenze && leaderByIncasso && leaderByPresenze.progFilm !== leaderByIncasso.progFilm
+  );
+
+  const comparedFilms = films.filter((f) => f.incassoDeltaPct !== null);
+  const biggestGainer =
+    [...comparedFilms].filter((f) => f.incassoDeltaPct > 0).sort((a, b) => b.incassoDeltaPct - a.incassoDeltaPct)[0] ||
+    null;
+  const biggestDropper =
+    [...comparedFilms].filter((f) => f.incassoDeltaPct < 0).sort((a, b) => a.incassoDeltaPct - b.incassoDeltaPct)[0] ||
+    null;
+
+  const newEntries = films.filter((f) => f.isNewEntry || f.isNewRelease);
+  const previews = films.filter((f) => f.isPreview);
+  const longestRunner =
+    [...films]
+      .filter((f) => f.daysSinceRelease !== null && f.daysSinceRelease >= 0)
+      .sort((a, b) => b.daysSinceRelease - a.daysSinceRelease)[0] || null;
+  const highestCumulative = [...films].sort((a, b) => b.allIncasso - a.allIncasso)[0] || null;
+  const highestAvgTicket = [...films].sort((a, b) => b.avgTicket - a.avgTicket)[0] || null;
+  const lowestAvgTicket = [...films].sort((a, b) => a.avgTicket - b.avgTicket)[0] || null;
+  const topDistributor = byDistributor[0] || null;
+
+  return {
+    meta: {
+      from,
+      to,
+      prevFrom,
+      prevTo,
+      daysCount,
+      apiUrl,
+      hasPrevious,
+      filmCount: films.length
+    },
+    kpis: {
+      totalIncasso,
+      totalPresenze,
+      avgTicket,
+      prevTotalIncasso,
+      prevTotalPresenze,
+      prevAvgTicket,
+      incassoDeltaPct,
+      presenzeDeltaPct,
+      avgTicketDeltaEur,
+      top3IncassoShare
+    },
+    films,
+    byDistributor,
+    byCountry,
+    italianShare,
+    dailySeries,
+    highlights: {
+      leaderByPresenze,
+      leaderByIncasso,
+      splitLeaders,
+      biggestGainer,
+      biggestDropper,
+      newEntries,
+      previews,
+      longestRunner,
+      highestCumulative,
+      highestAvgTicket,
+      lowestAvgTicket,
+      topDistributor
+    }
+  };
+}

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cinetel Box Office — Cronaca e Dati Live</title>
+    <meta
+      name="description"
+      content="Cronaca editoriale automatica e dati live dal botteghino italiano Cinetel."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,200..800&family=Newsreader:ital,opsz,wght@0,6..72,400..500;1,6..72,400..500&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23F6F4EE'/%3E%3Ccircle cx='46' cy='18' r='6' fill='%23C43723'/%3E%3Cpath d='M16 46V18h9v20h15v8H16z' fill='%23141413'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="loadingBar" class="loading-bar" aria-hidden="true"></div>
+
+    <div class="editorial-shell">
+      <!-- Masthead -->
+      <header class="masthead">
+        <div class="masthead-top">
+          <div class="brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <div>
+              <h1 class="wordmark">Cinetel Box Office</h1>
+              <p class="masthead-sub">Osservatorio automatico sul botteghino italiano</p>
+            </div>
+          </div>
+
+          <div class="live-status" id="liveStatus">
+            <span class="status-dot"></span>
+            <span id="liveStatusText">Connessione a Cinetel...</span>
+          </div>
+        </div>
+
+        <div class="controls-strip no-print">
+          <nav class="presets" role="group" aria-label="Intervalli rapidi">
+            <button type="button" class="preset-btn" data-preset="latest-day">Ultimo giorno</button>
+            <button type="button" class="preset-btn" data-preset="current-week">Settimana corrente</button>
+            <button type="button" class="preset-btn" data-preset="last-weekend">Ultimo Weekend</button>
+            <button type="button" class="preset-btn" data-preset="last-7">Ultimi 7 giorni</button>
+            <button type="button" class="preset-btn" data-preset="season">Biglietto d'oro</button>
+            <button type="button" class="preset-btn" data-preset="year">Anno corrente</button>
+          </nav>
+
+          <form class="date-form" id="dateForm">
+            <label class="date-field">
+              <span>Dal</span>
+              <input type="date" id="fromDateInput" required />
+            </label>
+            <label class="date-field">
+              <span>Al</span>
+              <input type="date" id="toDateInput" required />
+            </label>
+            <button type="submit" class="btn-ink" id="applyDatesBtn">Aggiorna</button>
+          </form>
+        </div>
+
+        <div class="masthead-meta">
+          <span class="mono" id="periodMetaText">—</span>
+        </div>
+      </header>
+
+      <!-- Empty / Error Banner -->
+      <section id="stateBanner" class="state-banner hidden" role="status"></section>
+
+      <!-- Main Content -->
+      <main id="dashboardContent">
+        <!-- Chapter 01: Editorial Hero & Automatic Narrative -->
+        <section
+          class="editorial-hero"
+          id="editorialHero"
+          data-mood="stable"
+          aria-labelledby="reportSectionTitle"
+        >
+          <div class="hero-grid">
+            <div class="hero-lead">
+              <div class="chapter-eyebrow">
+                <span class="chapter-index mono">01 / REPORT AUTOMATICO</span>
+                <span id="reportSentimentBadge" class="sentiment-tag">—</span>
+                <span id="reportDateBadge" class="period-tag">—</span>
+              </div>
+              <h2 id="reportSectionTitle" class="report-headline">Lettura del botteghino...</h2>
+            </div>
+
+            <aside class="hero-pulse" aria-label="Sintesi del periodo">
+              <span class="pulse-label mono">INCASSO TOP 10</span>
+              <strong class="hero-pulse-value" id="heroPulseValue">—</strong>
+              <span class="hero-pulse-delta mono" id="heroPulseDelta">—</span>
+              <span class="hero-pulse-caption" id="heroPulseCaption">—</span>
+            </aside>
+          </div>
+
+          <!-- Minimal Hairline KPI Ribbon -->
+          <div class="kpi-ribbon" id="kpiGrid" aria-label="Indicatori chiave">
+            <article class="kpi-cell">
+              <span class="kpi-label">Incasso Top 10</span>
+              <strong class="kpi-value" id="kpiIncasso">—</strong>
+              <span class="kpi-sub" id="kpiIncassoDelta">—</span>
+            </article>
+            <article class="kpi-cell">
+              <span class="kpi-label">Presenze in sala</span>
+              <strong class="kpi-value" id="kpiPresenze">—</strong>
+              <span class="kpi-sub" id="kpiPresenzeDelta">—</span>
+            </article>
+            <article class="kpi-cell">
+              <span class="kpi-label">Biglietto medio</span>
+              <strong class="kpi-value" id="kpiAvgTicket">—</strong>
+              <span class="kpi-sub" id="kpiAvgTicketDelta">—</span>
+            </article>
+            <article class="kpi-cell">
+              <span class="kpi-label">Cinema italiano</span>
+              <strong class="kpi-value" id="kpiItalianShare">—</strong>
+              <span class="kpi-sub" id="kpiItalianSub">—</span>
+            </article>
+            <article class="kpi-cell">
+              <span class="kpi-label">In testa</span>
+              <strong class="kpi-value kpi-leader-name" id="kpiLeaderTitle">—</strong>
+              <span class="kpi-sub" id="kpiLeaderSub">—</span>
+            </article>
+          </div>
+
+          <!-- Magazine 2-Column Spread -->
+          <div class="editorial-spread">
+            <div class="spread-narrative">
+              <div class="report-prose" id="reportProse"></div>
+
+              <div class="editorial-actions no-print">
+                <button type="button" class="action-link" id="copyMdBtn">Copia Markdown</button>
+                <button type="button" class="action-link" id="downloadMdBtn">Scarica .md</button>
+                <button type="button" class="action-link" id="downloadCsvBtn">Esporta CSV</button>
+                <button type="button" class="action-link" id="printReportBtn">Stampa / PDF</button>
+              </div>
+            </div>
+
+            <aside class="spread-marginalia" aria-label="Note di mercato">
+              <h3 class="marginalia-heading mono">NOTE DI MERCATO</h3>
+              <div class="insights-list" id="insightsGrid"></div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- Chapter 02: Typographic Top 10 Table -->
+        <section class="section-block" aria-labelledby="tableTitle">
+          <div class="section-header">
+            <div>
+              <span class="chapter-index mono">02 / CLASSIFICA TOP 10</span>
+              <h2 id="tableTitle" class="section-title">I titoli del periodo</h2>
+              <p class="section-sub">
+                Ordinamento ufficiale Cinetel per presenze. Il peso tipografico riflette l'incasso; clicca un titolo per il dettaglio giornaliero.
+              </p>
+            </div>
+
+            <div class="table-filters no-print">
+              <input
+                type="search"
+                id="searchInput"
+                class="search-input"
+                placeholder="Filtra titolo o distributore..."
+                aria-label="Cerca titolo o distributore"
+              />
+              <div class="tab-group" id="countryFilterGroup" role="group" aria-label="Filtro nazionalità">
+                <button type="button" class="seg-btn active" data-country="ALL">Tutti</button>
+                <button type="button" class="seg-btn" data-country="ITA">ITA / COP</button>
+                <button type="button" class="seg-btn" data-country="USA">USA</button>
+                <button type="button" class="seg-btn" data-country="OTHER">Altri</button>
+              </div>
+              <select id="sortSelect" class="sort-select" aria-label="Ordina classifica">
+                <option value="pos:asc">Posizione Cinetel</option>
+                <option value="incasso:desc">Incasso periodo</option>
+                <option value="presenze:desc">Presenze periodo</option>
+                <option value="avgTicket:desc">Biglietto medio</option>
+                <option value="allIncasso:desc">Cumulativo totale</option>
+                <option value="releaseIso:desc">Più recenti</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="bo-table">
+              <thead>
+                <tr>
+                  <th class="num">#</th>
+                  <th class="center">Var.</th>
+                  <th>Film &amp; Distribuzione</th>
+                  <th class="center">Naz.</th>
+                  <th>Uscita</th>
+                  <th class="num">Incasso</th>
+                  <th class="num">Δ%</th>
+                  <th class="num">Presenze</th>
+                  <th class="num">Bigl. medio</th>
+                  <th class="num">Cumulativo</th>
+                </tr>
+              </thead>
+              <tbody id="filmsTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Chapter 03: Minimal Charts -->
+        <section class="section-block" aria-label="Dati e tendenze">
+          <div class="section-header">
+            <div>
+              <span class="chapter-index mono">03 / DATI E TENDENZE</span>
+              <h2 class="section-title">Geometria del mercato</h2>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <article class="chart-panel">
+              <div class="chart-head">
+                <div>
+                  <h3>Confronto Top 10</h3>
+                  <p class="chart-sub">Peso relativo nel periodo</p>
+                </div>
+                <div class="tab-group" id="topChartMetricGroup" role="group" aria-label="Metrica grafico Top 10">
+                  <button type="button" class="seg-btn active" data-metric="incasso">Incasso</button>
+                  <button type="button" class="seg-btn" data-metric="presenze">Presenze</button>
+                  <button type="button" class="seg-btn" data-metric="allIncasso">Cumulativo</button>
+                  <button type="button" class="seg-btn" data-metric="avgTicket">Bigl. medio</button>
+                </div>
+              </div>
+              <div class="chart-wrap chart-wrap-tall">
+                <canvas id="topFilmsChart"></canvas>
+              </div>
+            </article>
+
+            <article class="chart-panel">
+              <div class="chart-head">
+                <div>
+                  <h3 id="dailyChartTitle">Andamento Giornaliero</h3>
+                  <p class="chart-sub" id="dailyChartSub">Incassi e presenze giorno per giorno</p>
+                </div>
+                <div class="tab-group" id="dailyChartModeGroup" role="group" aria-label="Modalità andamento giornaliero">
+                  <button type="button" class="seg-btn active" data-mode="market">Totale Top 10</button>
+                  <button type="button" class="seg-btn" data-mode="top3">Confronto Top 3</button>
+                </div>
+              </div>
+              <div class="chart-wrap chart-wrap-tall">
+                <canvas id="dailyTrendChart"></canvas>
+              </div>
+            </article>
+
+            <article class="chart-panel">
+              <div class="chart-head">
+                <div>
+                  <h3>Distributori</h3>
+                  <p class="chart-sub">Quota sugli incassi Top 10</p>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="distributorsChart"></canvas>
+              </div>
+            </article>
+
+            <article class="chart-panel">
+              <div class="chart-head">
+                <div>
+                  <h3>Nazionalità</h3>
+                  <p class="chart-sub">Ripartizione per produzione</p>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="countriesChart"></canvas>
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <!-- Minimal Colophon Footer -->
+      <footer class="colophon">
+        <div class="colophon-api">
+          <span class="mono">API:</span>
+          <a id="apiEndpointLink" href="#" target="_blank" rel="noopener noreferrer" class="mono">—</a>
+        </div>
+        <p class="colophon-note">
+          Fonte live <span class="mono">api30.cinetel.it</span> • Classifica ufficiale ordinata per presenze; cumulativo totale aggiornato dall'uscita in sala.
+        </p>
+      </footer>
+    </div>
+
+    <!-- Film Detail Slide-over Drawer -->
+    <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+    <aside
+      id="filmDrawer"
+      class="film-drawer hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="drawerTitle"
+    >
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-badges" id="drawerBadges"></div>
+          <h2 id="drawerTitle" class="drawer-title">—</h2>
+          <p id="drawerMeta" class="drawer-meta">—</p>
+        </div>
+        <button type="button" class="drawer-close" id="closeDrawerBtn" aria-label="Chiudi scheda">
+          ✕
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="drawer-kpis" id="drawerKpis"></div>
+        <div class="drawer-verdict" id="drawerVerdict"></div>
+
+        <div class="drawer-chart-box">
+          <h3>Andamento giornaliero nel periodo</h3>
+          <div class="chart-wrap chart-wrap-drawer">
+            <canvas id="drawerFilmChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
