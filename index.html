@@ -21,6 +21,11 @@
     />
   </head>
   <body>
+    <div id="atmosphereLayer" class="atmosphere-layer no-print" aria-hidden="true">
+      <div class="color-wash wash-1"></div>
+      <div class="color-wash wash-2"></div>
+      <div class="color-wash wash-3"></div>
+    </div>
     <div id="loadingBar" class="loading-bar" aria-hidden="true"></div>
 
     <div class="editorial-shell">
@@ -153,6 +158,9 @@
               <span class="kpi-sub" id="kpiLeaderSub">—</span>
             </article>
           </div>
+
+          <!-- Podio Locandine (Top 3 Posters + Extracted Palettes) -->
+          <div class="podium-strip" id="podiumPosters" aria-label="Locandine del podio"></div>
 
           <!-- Magazine 2-Column Spread -->
           <div class="editorial-spread">
@@ -324,11 +332,16 @@
       aria-modal="true"
       aria-labelledby="drawerTitle"
     >
+      <div id="drawerWash" class="drawer-wash no-print" aria-hidden="true"></div>
       <div class="drawer-header">
-        <div>
-          <div class="drawer-badges" id="drawerBadges"></div>
-          <h2 id="drawerTitle" class="drawer-title">—</h2>
-          <p id="drawerMeta" class="drawer-meta">—</p>
+        <div class="drawer-header-main">
+          <div class="drawer-poster-wrap" id="drawerPosterWrap"></div>
+          <div>
+            <div class="drawer-badges" id="drawerBadges"></div>
+            <h2 id="drawerTitle" class="drawer-title">—</h2>
+            <p id="drawerMeta" class="drawer-meta">—</p>
+            <div class="drawer-palette" id="drawerPalette"></div>
+          </div>
         </div>
         <button type="button" class="drawer-close" id="closeDrawerBtn" aria-label="Chiudi scheda">
           ✕

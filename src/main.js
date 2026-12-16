@@ -33,6 +33,8 @@ import {
   formatSignedPct
 } from './lib/analytics.js';
 import { filmsToCsv, generateReport, reportToMarkdown } from './lib/reportGenerator.js';
+import { resolveFilmsVisuals, resolveFilmVisual } from './lib/posterApi.js';
+import { fallbackPaletteForTitle } from './lib/colorExtractor.js';
 import {
   renderCountriesChart,
   renderDailyTrendChart,
@@ -61,6 +63,9 @@ const state = {
   countryFilter: 'ALL',
   sortKey: 'pos:asc',
   selectedFilmId: null,
+  visuals: new Map(),
+  defaultAtmosphere: ['#e4b59f', '#a8c7d4', '#e8cf9a'],
+  visualController: null,
   controller: null
 };
 
@@ -92,6 +97,7 @@ const els = {
   kpiItalianSub: document.getElementById('kpiItalianSub'),
   kpiLeaderTitle: document.getElementById('kpiLeaderTitle'),
   kpiLeaderSub: document.getElementById('kpiLeaderSub'),
+  podiumPosters: document.getElementById('podiumPosters'),
   reportSentimentBadge: document.getElementById('reportSentimentBadge'),
   reportDateBadge: document.getElementById('reportDateBadge'),
   reportHeadline: document.getElementById('reportSectionTitle'),
@@ -123,6 +129,9 @@ const els = {
   filmsTableBody: document.getElementById('filmsTableBody'),
   drawerBackdrop: document.getElementById('drawerBackdrop'),
   filmDrawer: document.getElementById('filmDrawer'),
+  drawerWash: document.getElementById('drawerWash'),
+  drawerPosterWrap: document.getElementById('drawerPosterWrap'),
+  drawerPalette: document.getElementById('drawerPalette'),
   closeDrawerBtn: document.getElementById('closeDrawerBtn'),
   drawerBadges: document.getElementById('drawerBadges'),
   drawerTitle: document.getElementById('drawerTitle'),
@@ -142,6 +151,164 @@ function showToast(msg) {
   toastTimer = setTimeout(() => {
     els.toast.classList.add('hidden');
   }, 2600);
+}
+
+function getMonogram(title = '') {
+  const words = String(title).trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 'BO';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
+function applyAtmosphere(c1, c2, c3) {
+  const root = document.documentElement.style;
+  if (c1) root.setProperty('--wash-1', c1);
+  if (c2) root.setProperty('--wash-2', c2);
+  if (c3) root.setProperty('--wash-3', c3);
+}
+
+function updateDefaultAtmosphereFromTop3() {
+  if (!state.analysis) return;
+  const top3 = state.analysis.films.slice(0, 3);
+  const p1 = state.visuals.get(top3[0]?.progFilm)?.palette;
+  const p2 = state.visuals.get(top3[1]?.progFilm)?.palette;
+  const p3 = state.visuals.get(top3[2]?.progFilm)?.palette;
+
+  const c1 = p1?.primary || state.defaultAtmosphere[0];
+  const c2 = p2?.primary || p1?.secondary || state.defaultAtmosphere[1];
+  const c3 = p3?.primary || p2?.secondary || p1?.secondary || state.defaultAtmosphere[2];
+
+  state.defaultAtmosphere = [c1, c2, c3];
+  if (state.selectedFilmId === null) {
+    applyAtmosphere(c1, c2, c3);
+  }
+}
+
+function renderPodiumPosters() {
+  if (!state.analysis || !els.podiumPosters) return;
+  const top3 = state.analysis.films.slice(0, 3);
+  els.podiumPosters.innerHTML = '';
+
+  for (const f of top3) {
+    const visual = state.visuals.get(f.progFilm);
+    const palette = visual?.palette || fallbackPaletteForTitle(f.titolo);
+
+    const card = document.createElement('article');
+    card.className = 'podium-card';
+    card.tabIndex = 0;
+    card.addEventListener('click', () => openDrawer(f.progFilm));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDrawer(f.progFilm);
+      }
+    });
+    card.addEventListener('mouseenter', () => {
+      const p = state.visuals.get(f.progFilm)?.palette || palette;
+      applyAtmosphere(p.primary, p.secondary, p.primary);
+    });
+    card.addEventListener('mouseleave', () => {
+      if (state.selectedFilmId === null) {
+        applyAtmosphere(...state.defaultAtmosphere);
+      }
+    });
+
+    const box = document.createElement('div');
+    box.className = 'podium-poster-box';
+    if (visual?.posterUrl) {
+      const img = document.createElement('img');
+      img.className = 'podium-poster';
+      img.src = visual.posterUrl;
+      img.alt = `Locandina ${f.titolo}`;
+      img.loading = 'eager';
+      box.appendChild(img);
+    } else {
+      const mono = document.createElement('span');
+      mono.className = 'poster-monogram';
+      mono.textContent = getMonogram(f.titolo);
+      box.appendChild(mono);
+    }
+
+    const info = document.createElement('div');
+    info.className = 'podium-info';
+
+    const rankRow = document.createElement('div');
+    rankRow.className = 'podium-rank-row';
+
+    const rank = document.createElement('span');
+    rank.className = 'podium-rank';
+    rank.textContent = `#${f.pos}`;
+
+    const swatches = document.createElement('span');
+    swatches.className = 'podium-swatches';
+    swatches.innerHTML = `
+      <span class="swatch-dot" style="background:${palette.primary}" title="${palette.primary}"></span>
+      <span class="swatch-dot" style="background:${palette.secondary}" title="${palette.secondary}"></span>
+    `;
+    rankRow.append(rank, swatches);
+
+    const title = document.createElement('h3');
+    title.className = 'podium-title';
+    title.textContent = f.titolo;
+
+    const meta = document.createElement('span');
+    meta.className = 'podium-meta';
+    meta.textContent = `${formatEur(f.incasso, true)} • ${formatInt(f.presenze)} pres.`;
+
+    info.append(rankRow, title, meta);
+    card.append(box, info);
+    els.podiumPosters.appendChild(card);
+  }
+}
+
+function updateRowVisual(film, visual) {
+  const thumbBox = els.filmsTableBody.querySelector(`[data-film-thumb="${film.progFilm}"]`);
+  if (thumbBox) {
+    thumbBox.innerHTML = '';
+    if (visual.thumbUrl) {
+      const img = document.createElement('img');
+      img.className = 'film-poster-thumb';
+      img.src = visual.thumbUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      thumbBox.appendChild(img);
+    } else {
+      const mono = document.createElement('span');
+      mono.className = 'film-thumb-mono';
+      mono.textContent = getMonogram(film.titolo);
+      thumbBox.appendChild(mono);
+    }
+  }
+  const rowEl = els.filmsTableBody.querySelector(`tr[data-film-id="${film.progFilm}"]`);
+  if (rowEl && visual.palette?.primary) {
+    rowEl.style.setProperty('--row-color', visual.palette.primary);
+  }
+}
+
+function hydrateVisuals(films) {
+  if (state.visualController) {
+    state.visualController.abort();
+  }
+  const controller = new AbortController();
+  state.visualController = controller;
+  const targets = films.slice(0, 20);
+
+  resolveFilmsVisuals(targets, {
+    concurrency: 3,
+    signal: controller.signal,
+    onUpdate: (film, visual) => {
+      state.visuals.set(film.progFilm, visual);
+      updateRowVisual(film, visual);
+      const isTop3 = state.analysis?.films.slice(0, 3).some((t) => t.progFilm === film.progFilm);
+      if (isTop3) {
+        renderPodiumPosters();
+        updateDefaultAtmosphereFromTop3();
+      }
+      if (state.selectedFilmId === film.progFilm) {
+        applyDrawerVisual(film, visual);
+      }
+    }
+  });
 }
 
 function setLoading(active) {
@@ -465,11 +632,25 @@ function renderTable() {
 
     const tr = document.createElement('tr');
     tr.tabIndex = 0;
+    tr.dataset.filmId = String(f.progFilm);
+    const existingVisual = state.visuals.get(f.progFilm);
+    const rowPalette = existingVisual?.palette || fallbackPaletteForTitle(f.titolo);
+    tr.style.setProperty('--row-color', rowPalette.primary);
+
     tr.addEventListener('click', () => openDrawer(f.progFilm));
     tr.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         openDrawer(f.progFilm);
+      }
+    });
+    tr.addEventListener('mouseenter', () => {
+      const p = state.visuals.get(f.progFilm)?.palette || rowPalette;
+      applyAtmosphere(p.primary, p.secondary, p.primary);
+    });
+    tr.addEventListener('mouseleave', () => {
+      if (state.selectedFilmId === null) {
+        applyAtmosphere(...state.defaultAtmosphere);
       }
     });
 
@@ -496,8 +677,28 @@ function renderTable() {
       tdVar.innerHTML = `<span class="var-eq">—</span>`;
     }
 
-    // 3. Title + Dist + Tag
+    // 3. Poster thumb + Title + Dist + Tag
     const tdFilm = document.createElement('td');
+    const rowWrap = document.createElement('div');
+    rowWrap.className = 'film-row-wrap';
+
+    const thumbBox = document.createElement('div');
+    thumbBox.className = 'film-thumb-box';
+    thumbBox.dataset.filmThumb = String(f.progFilm);
+    if (existingVisual?.thumbUrl) {
+      const img = document.createElement('img');
+      img.className = 'film-poster-thumb';
+      img.src = existingVisual.thumbUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      thumbBox.appendChild(img);
+    } else {
+      const mono = document.createElement('span');
+      mono.className = 'film-thumb-mono';
+      mono.textContent = getMonogram(f.titolo);
+      thumbBox.appendChild(mono);
+    }
+
     const filmCell = document.createElement('div');
     filmCell.className = 'film-cell';
 
@@ -522,7 +723,8 @@ function renderTable() {
     distSpan.textContent = f.distribuzione;
 
     filmCell.append(titleRow, distSpan);
-    tdFilm.appendChild(filmCell);
+    rowWrap.append(thumbBox, filmCell);
+    tdFilm.appendChild(rowWrap);
 
     // 4. Country
     const tdNat = document.createElement('td');
@@ -612,12 +814,58 @@ function renderTable() {
   }
 }
 
+function applyDrawerVisual(film, visual) {
+  const palette = visual?.palette || fallbackPaletteForTitle(film.titolo);
+  els.filmDrawer.style.setProperty('--drawer-c1', palette.primary);
+  els.filmDrawer.style.setProperty('--drawer-c2', palette.secondary);
+  applyAtmosphere(palette.primary, palette.secondary, palette.primary);
+
+  els.drawerPosterWrap.innerHTML = '';
+  if (visual?.posterUrl) {
+    const img = document.createElement('img');
+    img.className = 'drawer-poster-img';
+    img.src = visual.posterUrl;
+    img.alt = `Locandina ${film.titolo}`;
+    els.drawerPosterWrap.appendChild(img);
+  } else {
+    const mono = document.createElement('span');
+    mono.className = 'poster-monogram';
+    mono.textContent = getMonogram(film.titolo);
+    els.drawerPosterWrap.appendChild(mono);
+  }
+
+  els.drawerPalette.innerHTML = `
+    <span class="drawer-swatch">
+      <span class="drawer-swatch-chip" style="background:${palette.primary}"></span>
+      ${palette.primary.toUpperCase()}
+    </span>
+    <span class="drawer-swatch">
+      <span class="drawer-swatch-chip" style="background:${palette.secondary}"></span>
+      ${palette.secondary.toUpperCase()}
+    </span>
+  `;
+}
+
 function openDrawer(progFilm) {
   if (!state.analysis) return;
   const film = state.analysis.films.find((f) => f.progFilm === progFilm);
   if (!film) return;
   const isTop50 = state.analysis.meta.mode === 'top50';
   state.selectedFilmId = progFilm;
+
+  const existingVisual = state.visuals.get(progFilm);
+  applyDrawerVisual(film, existingVisual);
+  if (!existingVisual) {
+    resolveFilmVisual(film)
+      .then((visual) => {
+        state.visuals.set(film.progFilm, visual);
+        updateRowVisual(film, visual);
+        if (state.selectedFilmId === film.progFilm) {
+          applyDrawerVisual(film, visual);
+        }
+      })
+      .catch(() => {});
+  }
 
   els.drawerBadges.innerHTML = `
     <span class="badge badge-gold">#${film.pos} in classifica</span>
@@ -700,6 +948,7 @@ function closeDrawer() {
   state.selectedFilmId = null;
   els.drawerBackdrop.classList.add('hidden');
   els.filmDrawer.classList.add('hidden');
+  applyAtmosphere(...state.defaultAtmosphere);
 }
 
 function showBanner({ message, isError = false, actionLabel, onAction }) {
@@ -820,9 +1069,11 @@ async function loadPeriod(from, to, { orderByPresenze = false, compareFrom, comp
     state.trendIsTrailing = trendIsTrailing;
 
     renderKpis(analysis);
+    renderPodiumPosters();
     renderReport(analysis, report);
     renderCharts();
     renderTable();
+    hydrateVisuals(analysis.films);
   } catch (err) {
     if (err.name === 'AbortError') return;
     els.liveStatus.classList.add('error');
@@ -927,9 +1178,11 @@ async function loadTop50Weekend(weekendId) {
     state.trendIsTrailing = false;
 
     renderKpis(analysis);
+    renderPodiumPosters();
     renderReport(analysis, report);
     renderCharts();
     renderTable();
+    hydrateVisuals(analysis.films);
   } catch (err) {
     if (err.name === 'AbortError') return;
     showBanner({
