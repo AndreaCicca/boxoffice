@@ -18,12 +18,23 @@ Applicazione web e generatore CLI di **report automatici sul Box Office italiano
 Su macOS, lo script dedicato scarica i PDF settimanali di Cinecittà News (es. `https://cinecittanews.it/wp-content/uploads/2026/11/link-1.pdf`), li analizza con Apple Vision OCR (`scripts/ocr-pdf.swift`) e genera i JSON statici in `public/data/top50/`:
 
 ```bash
-# Sincronizza gli ultimi 6 weekend pubblicati da Cinecittà News
+# Sincronizza in modo incrementale gli eventuali nuovi PDF (incluso recupero arretrati)
 npm run sync:top50
+
+# Oppure forza il ricalcolo completo di tutti i PDF recenti
+npm run sync:top50 -- --force
 
 # Oppure aggiungi un PDF specifico
 npm run sync:top50 -- https://cinecittanews.it/wp-content/uploads/2026/11/link-1.pdf
 ```
+
+### Automazione settimanale (GitHub Actions)
+
+- **[.github/workflows/sync-top50.yml](.github/workflows/sync-top50.yml)**: viene eseguito ogni **venerdì alle 09:00 UTC** (`macos-latest`) con azioni aggiornate (`actions/checkout@v7`, `actions/setup-node@v7`).
+  - Se non sono usciti nuovi PDF nella settimana, termina senza creare commit vuoti.
+  - Se un weekend precedente mancava o aveva fallito il download/OCR, non essendo in `public/data/top50/index.json` viene **ritentato e recuperato automaticamente** al ciclo successivo insieme al nuovo weekend, creando poi un commit su `main`.
+  - Supporta l'avvio manuale (`workflow_dispatch`) anche con `force_resync` o `pdf_url`.
+- **[.github/workflows/deploy.yml](.github/workflows/deploy.yml)**: ricostruisce e pubblica su GitHub Pages (`actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`) ad ogni push su `main` o al termine positivo di `sync-top50`.
 
 ## Avvio locale
 

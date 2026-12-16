@@ -234,6 +234,28 @@ body {
   text-underline-offset: 4px;
 }
 
+.weekend-gap {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  padding: 5px 2px;
+  user-select: none;
+}
+
+.top50-notice {
+  margin-top: 12px;
+  padding: 9px 14px;
+  border-left: 2px solid var(--bronze);
+  background: rgba(255, 255, 255, 0.56);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
 .col-top50-only {
   display: none;
 }

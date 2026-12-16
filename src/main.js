@@ -1,6 +1,8 @@
 import './styles/main.css';
 import {
   addDays,
+  detectTop50Gaps,
+  diffDays,
   enumerateDates,
   formatItalianDate,
   formatItalianDayShort,
@@ -52,6 +54,8 @@ const state = {
   activePreset: 'last-7',
   top50Index: [],
   top50Archive: [],
+  top50Gaps: null,
+  prevIsNonConsecutive: false,
   activeWeekendId: '',
   analysis: null,
   report: null,
@@ -79,6 +83,9 @@ const els = {
   top50Controls: document.getElementById('top50Controls'),
   top50WeekendList: document.getElementById('top50WeekendList'),
   top50PdfLink: document.getElementById('top50PdfLink'),
+  top50MissingNotice: document.getElementById('top50MissingNotice'),
+  top50MissingText: document.getElementById('top50MissingText'),
+  top50MissingFallbackBtn: document.getElementById('top50MissingFallbackBtn'),
   presetBtns: [...document.querySelectorAll('.preset-btn[data-preset]')],
   dateForm: document.getElementById('dateForm'),
   fromDateInput: document.getElementById('fromDateInput'),
@@ -350,6 +357,9 @@ function updateModeUi() {
 
   els.top10Controls.classList.toggle('hidden', isTop50);
   els.top50Controls.classList.toggle('hidden', !isTop50);
+  if (!isTop50 && els.top50MissingNotice) {
+    els.top50MissingNotice.classList.add('hidden');
+  }
 
   els.heroPulseLabel.textContent = isTop50 ? 'INCASSO TOP 50' : 'INCASSO TOP 10';
   els.kpiIncassoLabel.textContent = isTop50 ? 'Incasso Top 50' : 'Incasso Top 10';
@@ -379,6 +389,7 @@ function updateActivePresetButtons() {
 
 function renderTop50WeekendButtons() {
   els.top50WeekendList.innerHTML = '';
+  const gaps = state.top50Gaps?.internalGapAfterIds || new Set();
   for (const item of state.top50Index) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -387,6 +398,14 @@ function renderTop50WeekendButtons() {
     btn.textContent = `${formatItalianDayShort(item.from)}–${formatItalianDayShort(item.to)}`;
     btn.addEventListener('click', () => loadTop50Weekend(item.id));
     els.top50WeekendList.appendChild(btn);
+
+    if (gaps.has(item.id)) {
+      const gapMark = document.createElement('span');
+      gapMark.className = 'weekend-gap';
+      gapMark.title = 'Settimana intermedia non pubblicata';
+      gapMark.textContent = '···';
+      els.top50WeekendList.appendChild(gapMark);
+    }
   }
 }
 
@@ -443,7 +462,11 @@ function formatDeltaHtml(pctValue, suffix = 'vs periodo prec.') {
 function renderKpis(analysis) {
   const { meta, kpis, italianShare, highlights } = analysis;
   const isTop50 = meta.mode === 'top50';
-  const suffix = isTop50 ? 'vs weekend prec.' : 'vs periodo prec.';
+  const suffix = isTop50
+    ? state.prevIsNonConsecutive
+      ? 'vs ult. disp.'
+      : 'vs weekend prec.'
+    : 'vs periodo prec.';
 
   els.kpiIncasso.textContent = formatEur(kpis.totalIncasso, true);
   els.kpiIncassoDelta.innerHTML = formatDeltaHtml(kpis.incassoDeltaPct, suffix);
@@ -926,18 +949,20 @@ function openDrawer(progFilm) {
     ? 'Andamento nei weekend archiviati'
     : 'Andamento giornaliero nel periodo';
 
-  const history = state.trendSeries.map((point) => {
-    const match = point.items.find(
-      (d) => d.progFilm === film.progFilm || d.titolo === film.titolo
-    );
-    return {
-      date: point.date,
-      label: point.label,
-      incasso: match ? match.incasso : 0,
-      presenze: match ? match.presenze : 0,
-      pos: match ? match.pos : null
-    };
-  });
+  const history = state.trendSeries
+    .filter((point) => !point.missing)
+    .map((point) => {
+      const match = point.items.find(
+        (d) => d.progFilm === film.progFilm || d.titolo === film.titolo
+      );
+      return {
+        date: point.date,
+        label: point.label,
+        incasso: match ? match.incasso : 0,
+        presenze: match ? match.presenze : 0,
+        pos: match ? match.pos : null
+      };
+    });
 
   els.drawerBackdrop.classList.remove('hidden');
   els.filmDrawer.classList.remove('hidden');
@@ -1113,8 +1138,22 @@ async function loadTop50Weekend(weekendId) {
   const targetMeta =
     state.top50Index.find((x) => x.id === weekendId) || state.top50Index[0];
   state.activeWeekendId = targetMeta.id;
+  state.top50Gaps = detectTop50Gaps(state.top50Index, todayIsoDate());
   renderTop50WeekendButtons();
   syncUrl();
+
+  if (state.top50Gaps.missingLatest) {
+    const ml = state.top50Gaps.missingLatest;
+    els.top50MissingText.textContent = `Top 50 per il weekend ${formatItalianRange(ml.from, ml.to)} non ancora disponibile — verrà ritentato automaticamente venerdì.`;
+    els.top50MissingFallbackBtn.onclick = () => {
+      state.activePreset = '';
+      updateActivePresetButtons();
+      loadPeriod(ml.from, ml.to);
+    };
+    els.top50MissingNotice.classList.remove('hidden');
+  } else {
+    els.top50MissingNotice.classList.add('hidden');
+  }
 
   if (targetMeta.pdfUrl) {
     els.top50PdfLink.href = targetMeta.pdfUrl;
@@ -1125,10 +1164,14 @@ async function loadTop50Weekend(weekendId) {
 
   const idxInDesc = state.top50Index.findIndex((x) => x.id === targetMeta.id);
   const prevMeta = idxInDesc >= 0 ? state.top50Index[idxInDesc + 1] || null : null;
+  state.prevIsNonConsecutive = Boolean(prevMeta && diffDays(prevMeta.to, targetMeta.to) > 10);
 
-  els.periodMetaText.textContent = prevMeta
-    ? `Top 50 Weekend • Fonte: Cinecittà News • Confronto: ${formatItalianRange(prevMeta.from, prevMeta.to)}`
-    : `Top 50 Weekend • Fonte: Cinecittà News`;
+  if (prevMeta) {
+    const gapNote = state.prevIsNonConsecutive ? ' (settimana intermedia non disponibile)' : '';
+    els.periodMetaText.textContent = `Top 50 Weekend • Fonte: Cinecittà News • Confronto: ${formatItalianRange(prevMeta.from, prevMeta.to)}${gapNote}`;
+  } else {
+    els.periodMetaText.textContent = `Top 50 Weekend • Fonte: Cinecittà News`;
+  }
 
   setLoading(true);
   hideBanner();
@@ -1151,13 +1194,27 @@ async function loadTop50Weekend(weekendId) {
 
     els.dashboardContent.classList.remove('hidden');
 
-    const trendSeries = state.top50Archive.map((w) => ({
+    const archivedPoints = state.top50Archive.map((w) => ({
       date: w.to,
       label: `${formatItalianDayShort(w.from)}–${formatItalianDayShort(w.to)}`,
       items: w.films,
+      missing: false,
       totalIncasso: w.films.reduce((s, f) => s + f.incasso, 0),
       totalPresenze: w.films.reduce((s, f) => s + f.presenze, 0)
     }));
+
+    const missingPoints = (state.top50Gaps?.missingRangesChronological || []).map((m) => ({
+      date: m.to,
+      label: `${formatItalianDayShort(m.from)}–${formatItalianDayShort(m.to)} (n.d.)`,
+      items: [],
+      missing: true,
+      totalIncasso: null,
+      totalPresenze: null
+    }));
+
+    const trendSeries = [...archivedPoints, ...missingPoints].sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
 
     const analysis = analyzeBoxOffice({
       mode: 'top50',

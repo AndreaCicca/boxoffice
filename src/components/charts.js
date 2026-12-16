@@ -164,6 +164,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
       type: 'line',
       label: truncate(film.titolo, 24),
       data: dailySeries.map((day) => {
+        if (day.missing) return null;
         const hit = day.items.find(
           (x) => x.progFilm === film.progFilm || x.titolo === film.titolo
         );
@@ -171,6 +172,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
       }),
       borderColor: top3Colors[idx],
       backgroundColor: top3Colors[idx],
+      spanGaps: false,
       tension: 0.28,
       pointRadius: 3.5,
       borderWidth: 2.2
@@ -189,6 +191,9 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
             ...TOOLTIP_STYLE,
             callbacks: {
               label(ctx) {
+                if (ctx.parsed.y === null || ctx.parsed.y === undefined) {
+                  return ` ${ctx.dataset.label}: dato non disponibile`;
+                }
                 return ` ${ctx.dataset.label}: ${formatEur(ctx.parsed.y)}`;
               }
             }
@@ -217,7 +222,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
         {
           type: 'bar',
           label: 'Incasso (€)',
-          data: dailySeries.map((d) => d.totalIncasso),
+          data: dailySeries.map((d) => (d.missing ? null : d.totalIncasso)),
           backgroundColor: 'rgba(20, 20, 19, 0.85)',
           borderRadius: 2,
           yAxisID: 'y'
@@ -225,9 +230,10 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
         {
           type: 'line',
           label: 'Presenze',
-          data: dailySeries.map((d) => d.totalPresenze),
+          data: dailySeries.map((d) => (d.missing ? null : d.totalPresenze)),
           borderColor: '#C43723',
           backgroundColor: '#C43723',
+          spanGaps: false,
           tension: 0.28,
           pointRadius: 3.5,
           borderWidth: 2.2,
@@ -245,6 +251,9 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           ...TOOLTIP_STYLE,
           callbacks: {
             label(ctx) {
+              if (ctx.parsed.y === null || ctx.parsed.y === undefined) {
+                return ctx.datasetIndex === 0 ? ' Incasso: non pubblicato' : ' Presenze: non pubblicato';
+              }
               if (ctx.datasetIndex === 0) return ` Incasso: ${formatEur(ctx.parsed.y)}`;
               return ` Presenze: ${formatInt(ctx.parsed.y)}`;
             }

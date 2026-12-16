@@ -1,0 +1,74 @@
+name: Sync Top 50 Weekend (Cinecittà News)
+
+on:
+  schedule:
+    # Ogni venerdì alle 09:00 UTC (10:00 CET / 11:00 CEST)
+    - cron: '0 9 * * 5'
+  workflow_dispatch:
+    inputs:
+      force_resync:
+        description: 'Rielabora anche i PDF già archiviati'
+        required: false
+        type: boolean
+        default: false
+      pdf_url:
+        description: 'URL PDF specifico da importare (opzionale)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-top50
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # macOS runner richiesto per l'OCR nativo Apple Vision (scripts/ocr-pdf.swift)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Sync Top 50 PDFs (incremental + backfill)
+        run: |
+          if [ -n "${{ inputs.pdf_url }}" ]; then
+            node scripts/sync-cinecitta-top50.mjs "${{ inputs.pdf_url }}"
+          elif [ "${{ inputs.force_resync }}" = "true" ]; then
+            node scripts/sync-cinecitta-top50.mjs --force
+          else
+            node scripts/sync-cinecitta-top50.mjs
+          fi
+
+      - name: Commit and push updated Top 50 data to main
+        run: |
+          if [ -z "$(git status --porcelain public/data/top50/)" ]; then
+            echo "Nessun nuovo weekend Top 50 pubblicato — nessun commit creato."
+            exit 0
+          fi
+
+          WEEKENDS=$(git status --porcelain public/data/top50/ \
+            | awk '{print $NF}' \
+            | xargs -I{} basename {} .json \
+            | grep -v '^index$' \
+            | paste -sd ',' -)
+
+          if [ -z "$WEEKENDS" ]; then
+            WEEKENDS="index"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/top50/
+          git commit -m "chore(top50): aggiorna classifica weekend (${WEEKENDS})"
+          git pull --rebase origin main
+          git push origin main

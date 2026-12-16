@@ -217,6 +217,78 @@ export function shiftYearIso(iso, deltaYears) {
 }
 
 /**
+ * Return the most recently completed Italian cinema weekend (Thu–Sun) strictly before todayIso.
+ * @param {string} todayIso
+ * @returns {{ from: string, to: string }}
+ */
+export function getLastCompletedWeekendRange(todayIso) {
+  const d = parseIsoDate(todayIso);
+  const day = d.getDay(); // 0=Sun, 1=Mon, ...
+  const offsetToSun = day === 0 ? -7 : -day;
+  const to = addDays(todayIso, offsetToSun);
+  const from = addDays(to, -3);
+  return { from, to };
+}
+
+/**
+ * Inspect sorted (descending) Top 50 index items against todayIso to detect:
+ * - missingLatest: latest completed Thu–Sun weekend not yet published (diff >= 5 days)
+ * - internalGapAfterIds: Set of index item IDs where the next older entry is > 10 days earlier
+ * - missingRangesChronological: missing Thu–Sun ranges between oldest archived and lastCompleted
+ * @param {Array<{ id: string, from: string, to: string }>} indexItems
+ * @param {string} todayIso
+ */
+export function detectTop50Gaps(indexItems = [], todayIso) {
+  const lastCompleted = getLastCompletedWeekendRange(todayIso);
+  if (!indexItems.length) {
+    return {
+      lastCompleted,
+      missingLatest: lastCompleted,
+      missingCountSinceLatest: 1,
+      internalGapAfterIds: new Set(),
+      missingRangesChronological: []
+    };
+  }
+
+  const desc = [...indexItems].sort((a, b) => b.to.localeCompare(a.to));
+  const newestTo = desc[0].to;
+  const daysBehind = diffDays(newestTo, lastCompleted.to);
+  const missingLatest = daysBehind >= 5 ? lastCompleted : null;
+  const missingCountSinceLatest = daysBehind >= 5 ? Math.max(1, Math.round(daysBehind / 7)) : 0;
+
+  const internalGapAfterIds = new Set();
+  for (let i = 0; i < desc.length - 1; i += 1) {
+    const newer = desc[i];
+    const older = desc[i + 1];
+    if (diffDays(older.to, newer.to) > 10) {
+      internalGapAfterIds.add(newer.id);
+    }
+  }
+
+  const oldestTo = desc[desc.length - 1].to;
+  const missingRangesChronological = [];
+  let cursorTo = addDays(oldestTo, 7);
+  while (cursorTo <= lastCompleted.to) {
+    const covered = desc.some((item) => Math.abs(diffDays(item.to, cursorTo)) <= 3);
+    if (!covered) {
+      missingRangesChronological.push({
+        from: addDays(cursorTo, -3),
+        to: cursorTo
+      });
+    }
+    cursorTo = addDays(cursorTo, 7);
+  }
+
+  return {
+    lastCompleted,
+    missingLatest,
+    missingCountSinceLatest,
+    internalGapAfterIds,
+    missingRangesChronological
+  };
+}
+
+/**
  * Enumerate every YYYY-MM-DD date from fromIso through toIso inclusive.
  * @param {string} fromIso
  * @param {string} toIso

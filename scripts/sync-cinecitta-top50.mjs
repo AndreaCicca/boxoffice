@@ -1,11 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const MEDIA_API =
-  'https://cinecittanews.it/wp-json/wp/v2/media?mime_type=application/pdf&per_page=25&_fields=id,date,title,source_url,post';
+  'https://cinecittanews.it/wp-json/wp/v2/media?mime_type=application/pdf&per_page=30&_fields=id,date,title,source_url,post';
 const OUT_DIR = join(process.cwd(), 'public', 'data', 'top50');
+const INDEX_PATH = join(OUT_DIR, 'index.json');
 
 const EN_MONTHS = {
   january: '01',
@@ -30,17 +38,59 @@ const KNOWN_COUNTRIES = new Set([
 ]);
 
 function parseArgs(argv) {
-  let limit = 6;
+  let limit = 12;
+  let force = false;
   const urls = [];
+
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--limit' && argv[i + 1]) {
-      limit = Number(argv[i + 1]) || 6;
+      limit = Number(argv[i + 1]) || 12;
       i += 1;
+    } else if (argv[i] === '--force') {
+      force = true;
     } else if (argv[i].startsWith('http')) {
       urls.push(argv[i]);
     }
   }
-  return { limit, urls };
+  return { limit, force, urls };
+}
+
+function writeStepSummary(lines) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  try {
+    appendFileSync(summaryPath, `${lines.join('\n')}\n`, 'utf8');
+  } catch {
+    // Ignore step summary write failures locally
+  }
+}
+
+function loadExistingIndex() {
+  if (!existsSync(INDEX_PATH)) return [];
+  try {
+    const raw = JSON.parse(readFileSync(INDEX_PATH, 'utf8'));
+    if (!Array.isArray(raw)) return [];
+    // Keep only entries whose JSON file actually exists and looks valid
+    return raw.filter((entry) => {
+      if (!entry?.id) return false;
+      const jsonPath = join(OUT_DIR, `${entry.id}.json`);
+      if (!existsSync(jsonPath)) return false;
+      return Number(entry.filmCount || 0) >= 40;
+    });
+  } catch {
+    return [];
+  }
+}
+
+function getLastCompletedWeekendTo(now = new Date()) {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
+  const day = d.getDay(); // 0=Sun, 1=Mon, ...
+  const deltaToLastSun = day === 0 ? -7 : -day;
+  d.setDate(d.getDate() + deltaToLastSun);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
 }
 
 function detectHeaderLayout(headerBoxes) {
@@ -164,7 +214,12 @@ function buildFilms(rawRows, layout) {
     const allPresenze = parseNumericToken(allPresenzeRaw) ?? presenze;
     const { primaProg, anteprima } = parseReleaseDate(row.releaseDate);
 
-    if (presenze === 0 && allPresenze > 0 && allIncasso > 0 && Math.abs(allIncasso - incasso) < Math.max(50, incasso * 0.02)) {
+    if (
+      presenze === 0 &&
+      allPresenze > 0 &&
+      allIncasso > 0 &&
+      Math.abs(allIncasso - incasso) < Math.max(50, incasso * 0.02)
+    ) {
       presenze = allPresenze;
     }
 
@@ -226,12 +281,11 @@ async function fetchWithRetry(url, retries = 3) {
   throw lastErr;
 }
 
-async function discoverPdfs(limit) {
+async function discoverPdfs() {
   const res = await fetchWithRetry(MEDIA_API);
   const items = await res.json();
   return items
     .filter((m) => /\/link(-\d+)?\.pdf$/i.test(m.source_url || ''))
-    .slice(0, limit)
     .map((m) => ({
       pdfUrl: m.source_url,
       publishedDate: String(m.date || '').slice(0, 10)
@@ -255,10 +309,14 @@ async function processPdf(entry) {
     const ocrDoc = JSON.parse(stdout);
     const layout = detectHeaderLayout(ocrDoc.header || []);
     if (!layout) {
-      throw new Error(`Could not parse weekend header from ${entry.pdfUrl}`);
+      throw new Error(`Header weekend non riconosciuto in ${entry.pdfUrl}`);
     }
 
     const films = buildFilms(ocrDoc.rows || [], layout);
+    if (films.length < 40) {
+      throw new Error(`Estratti solo ${films.length} film da ${entry.pdfUrl}`);
+    }
+
     const id = `${layout.from}_${layout.to}`;
     const payload = {
       id,
@@ -299,27 +357,120 @@ async function processPdf(entry) {
 }
 
 async function main() {
-  const { limit, urls } = parseArgs(process.argv.slice(2));
+  const { limit, force, urls } = parseArgs(process.argv.slice(2));
   mkdirSync(OUT_DIR, { recursive: true });
 
-  const targets =
-    urls.length > 0
-      ? urls.map((u) => ({ pdfUrl: u, publishedDate: '' }))
-      : await discoverPdfs(limit);
+  const existingEntries = loadExistingIndex();
+  const indexMap = new Map(existingEntries.map((e) => [e.id, e]));
+  const knownPdfUrls = new Set(existingEntries.map((e) => e.pdfUrl).filter(Boolean));
 
-  const indexEntries = [];
-  for (const target of targets) {
-    console.log(`Sincronizzazione PDF: ${target.pdfUrl}`);
-    const summary = await processPdf(target);
-    console.log(
-      `  -> ${summary.id}: ${summary.filmCount} film (admFirst=${summary.admissionsFirst}) | leader: ${summary.leaderTitle} | incasso Top 50: €${summary.totalIncasso.toLocaleString('it-IT')}`
-    );
-    indexEntries.push(summary);
+  let targets = [];
+  let discoveredCount = 0;
+
+  if (urls.length > 0) {
+    targets = urls.map((u) => ({ pdfUrl: u, publishedDate: '' }));
+  } else {
+    let discovered = [];
+    try {
+      discovered = await discoverPdfs();
+    } catch (err) {
+      console.warn(`::warning::Cinecittà News non raggiungibile (${err.message}). Nuovo tentativo al prossimo ciclo.`);
+      writeStepSummary([
+        '## Sync Top 50 Weekend',
+        '',
+        `- Stato: API media temporaneamente non raggiungibile (\`${err.message}\`).`,
+        '- Nessuna modifica effettuata; il recupero verrà ritentato automaticamente venerdì prossimo.'
+      ]);
+      return;
+    }
+
+    discoveredCount = discovered.length;
+    const minPublishedDate = existingEntries.length
+      ? existingEntries.reduce(
+          (min, e) => (e.publishedDate && e.publishedDate < min ? e.publishedDate : min),
+          existingEntries[0].publishedDate || '9999-12-31'
+        )
+      : null;
+
+    const inScope = minPublishedDate
+      ? discovered.filter((item) => !item.publishedDate || item.publishedDate >= minPublishedDate)
+      : discovered.slice(0, 6);
+
+    const pending = force
+      ? inScope
+      : inScope.filter((item) => !knownPdfUrls.has(item.pdfUrl));
+    targets = pending.slice(0, limit);
   }
 
-  indexEntries.sort((a, b) => b.to.localeCompare(a.to));
-  writeFileSync(join(OUT_DIR, 'index.json'), JSON.stringify(indexEntries, null, 2), 'utf8');
-  console.log(`Indice salvato in public/data/top50/index.json (${indexEntries.length} weekend).`);
+  const skippedCount = Math.max(0, discoveredCount - targets.length);
+  const addedOrUpdated = [];
+  const deferredFailures = [];
+
+  if (targets.length === 0) {
+    console.log(
+      `Nessun nuovo PDF Top 50 da sincronizzare (${existingEntries.length} weekend già presenti).`
+    );
+  } else {
+    for (const target of targets) {
+      console.log(`Sincronizzazione PDF: ${target.pdfUrl}`);
+      try {
+        const summary = await processPdf(target);
+        indexMap.set(summary.id, summary);
+        addedOrUpdated.push(summary);
+        console.log(
+          `  -> ${summary.id}: ${summary.filmCount} film (admFirst=${summary.admissionsFirst}) | leader: ${summary.leaderTitle} | incasso Top 50: €${summary.totalIncasso.toLocaleString('it-IT')}`
+        );
+      } catch (err) {
+        deferredFailures.push({ pdfUrl: target.pdfUrl, reason: err.message });
+        console.warn(`::warning::Impossibile elaborare ${target.pdfUrl}: ${err.message} (verrà ritentato al prossimo workflow)`);
+      }
+    }
+  }
+
+  const sortedIndex = [...indexMap.values()].sort((a, b) => b.to.localeCompare(a.to));
+  if (addedOrUpdated.length > 0 || !existsSync(INDEX_PATH)) {
+    writeFileSync(INDEX_PATH, JSON.stringify(sortedIndex, null, 2), 'utf8');
+    console.log(`Indice aggiornato in public/data/top50/index.json (${sortedIndex.length} weekend).`);
+  }
+
+  const expectedLatestTo = getLastCompletedWeekendTo();
+  const latestArchivedTo = sortedIndex[0]?.to || 'nessuno';
+  const isLatestMissing = !sortedIndex[0] || sortedIndex[0].to < expectedLatestTo;
+
+  const summaryLines = [
+    '## Sync Top 50 Weekend (Cinecittà News)',
+    '',
+    `- **Nuovi weekend aggiunti/aggiornati:** ${addedOrUpdated.length}`,
+    `- **Weekend già archiviati (saltati):** ${skippedCount}`,
+    `- **Totale weekend in archivio:** ${sortedIndex.length} (più recente: \`${latestArchivedTo}\`)`
+  ];
+
+  if (addedOrUpdated.length > 0) {
+    summaryLines.push('');
+    summaryLines.push('### Weekend importati');
+    for (const s of addedOrUpdated) {
+      summaryLines.push(
+        `- \`${s.id}\` — ${s.filmCount} film, leader **${s.leaderTitle}** (€${s.totalIncasso.toLocaleString('it-IT')})`
+      );
+    }
+  }
+
+  if (isLatestMissing) {
+    summaryLines.push('');
+    summaryLines.push(
+      `> **Nota:** l'ultimo weekend concluso (fino al \`${expectedLatestTo}\`) non risulta ancora pubblicato in PDF. Verrà ricercato e importato automaticamente al prossimo run.`
+    );
+  }
+
+  if (deferredFailures.length > 0) {
+    summaryLines.push('');
+    summaryLines.push('### PDF rimandati al prossimo tentativo');
+    for (const f of deferredFailures) {
+      summaryLines.push(`- ${f.pdfUrl}: ${f.reason}`);
+    }
+  }
+
+  writeStepSummary(summaryLines);
 }
 
 main().catch((err) => {
