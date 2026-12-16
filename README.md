@@ -34,7 +34,7 @@ npm run sync:top50 -- https://cinecittanews.it/wp-content/uploads/2026/11/link-1
   - Se non sono usciti nuovi PDF nella settimana, termina senza creare commit vuoti.
   - Se un weekend precedente mancava o aveva fallito il download/OCR, non essendo in `public/data/top50/index.json` viene **ritentato e recuperato automaticamente** al ciclo successivo insieme al nuovo weekend, creando poi un commit su `main`.
   - Supporta l'avvio manuale (`workflow_dispatch`) anche con `force_resync` o `pdf_url`.
-- **[.github/workflows/deploy.yml](.github/workflows/deploy.yml)**: ricostruisce e pubblica su GitHub Pages (`actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`) ad ogni push su `main` o al termine positivo di `sync-top50`.
+  - Il deploy del sito avviene automaticamente tramite Vercel al push su `main`.
 
 ## Avvio locale
 
