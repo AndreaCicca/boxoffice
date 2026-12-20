@@ -650,13 +650,9 @@ html[data-theme='dark'] .btn-ink:hover {
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
-}
-
-.day-strip-nav:hover:not(:disabled) {
-  border-color: var(--ink);
-  color: var(--ink);
-  background: var(--surface);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
 }
 
 .day-strip-nav:disabled {
@@ -700,13 +696,9 @@ html[data-theme='dark'] .btn-ink:hover {
   justify-content: center;
   gap: 2px;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.day-strip-more:hover {
-  border-color: var(--ink);
-  color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, transform 0.12s ease;
 }
 
 .day-strip-month {
@@ -742,6 +734,8 @@ html[data-theme='dark'] .btn-ink:hover {
   justify-content: center;
   gap: 1px;
   position: relative;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
@@ -784,10 +778,40 @@ html[data-theme='dark'] .btn-ink:hover {
   background: var(--vermilion);
 }
 
-.day-chip:hover:not(:disabled) {
-  border-color: var(--ink);
-  background: var(--surface);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .day-strip-nav:hover:not(:disabled) {
+    border-color: var(--ink);
+    color: var(--ink);
+    background: var(--surface);
+  }
+
+  .day-strip-more:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
+  }
+
+  .day-chip:hover:not(:disabled):not(.active) {
+    border-color: var(--ink);
+    background: var(--surface);
+    transform: translateY(-1px);
+  }
+}
+
+.day-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.day-strip-nav:active:not(:disabled),
+.day-strip-more:active {
+  transform: scale(0.97);
+}
+
+.day-chip:focus-visible,
+.day-strip-nav:focus-visible,
+.day-strip-more:focus-visible {
+  outline: 2px solid var(--vermilion);
+  outline-offset: 1px;
 }
 
 .day-chip.in-range {
