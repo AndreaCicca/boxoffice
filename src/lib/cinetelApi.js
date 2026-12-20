@@ -1,4 +1,4 @@
-import { addDays } from './dates.js';
+import { addDays, todayIsoDate } from './dates.js';
 
 export const CINETEL_ROOT_URL = 'https://api30.cinetel.it/api/Home';
 export const CINETEL_API_BASE = `${CINETEL_ROOT_URL}/boxoffice`;
@@ -17,6 +17,10 @@ const memoryCache = new Map();
  */
 export function buildBoxOfficeUrl(from, to, orderByPresenze = false) {
   return `${CINETEL_API_BASE}/${from}/${to}/${orderByPresenze ? 'true' : 'false'}`;
+}
+
+function shouldCacheEmptyResponse(to) {
+  return to < addDays(todayIsoDate(), -2);
 }
 
 function readCache(key) {
@@ -131,7 +135,9 @@ export async function fetchBoxOffice(
   });
 
   if (res.status === 204) {
-    writeCache(url, []);
+    if (shouldCacheEmptyResponse(to)) {
+      writeCache(url, []);
+    }
     return [];
   }
 
@@ -141,7 +147,9 @@ export async function fetchBoxOffice(
 
   const text = await res.text();
   if (!text || !text.trim()) {
-    writeCache(url, []);
+    if (shouldCacheEmptyResponse(to)) {
+      writeCache(url, []);
+    }
     return [];
   }
 
@@ -167,7 +175,10 @@ export async function fetchBoxOffice(
 export async function findLatestAvailableDate(startIso, maxLookbackDays = 10, signal) {
   for (let offset = 0; offset <= maxLookbackDays; offset += 1) {
     const candidate = addDays(startIso, -offset);
-    const items = await fetchBoxOffice(candidate, candidate, { signal });
+    const items = await fetchBoxOffice(candidate, candidate, {
+      signal,
+      skipCache: offset === 0
+    });
     if (items.length > 0) {
       return { latestDate: candidate, items };
     }

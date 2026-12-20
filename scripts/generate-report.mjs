@@ -3,9 +3,9 @@ import {
   addDays,
   diffDays,
   enumerateDates,
+  getMaxAvailableBoxOfficeDate,
   getPreviousPeriod,
-  isValidIsoDate,
-  todayIsoDate
+  isValidIsoDate
 } from '../src/lib/dates.js';
 import {
   buildBoxOfficeUrl,
@@ -49,19 +49,18 @@ async function main() {
     from = positional[0];
     to = positional[0];
   } else {
-    let latestDate = null;
+    const maxDailyDate = getMaxAvailableBoxOfficeDate();
+    let candidateDate = maxDailyDate;
     try {
       const cfg = await fetchConfiguration();
-      if (isValidIsoDate(cfg.currentSeasonDateTo)) {
-        latestDate = cfg.currentSeasonDateTo;
+      if (isValidIsoDate(cfg.currentSeasonDateTo) && cfg.currentSeasonDateTo < maxDailyDate) {
+        candidateDate = cfg.currentSeasonDateTo;
       }
     } catch {
-      // Fallback below
+      // Fallback to maxDailyDate
     }
-    if (!latestDate) {
-      const found = await findLatestAvailableDate(todayIsoDate(), 10);
-      latestDate = found.latestDate;
-    }
+    const found = await findLatestAvailableDate(candidateDate, 10);
+    const latestDate = found.latestDate;
     if (!latestDate) {
       console.error('Nessun dato recente trovato sulle API Cinetel.');
       process.exit(1);

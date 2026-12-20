@@ -112,6 +112,40 @@
           </form>
         </div>
 
+        <!-- Horizontal Daily Calendar Selector (Top 10 Live only) -->
+        <section class="day-strip-section no-print" id="dayStripSection" aria-label="Calendario giornaliero">
+          <div class="day-strip-head">
+            <span class="day-strip-label mono">CALENDARIO GIORNALIERO</span>
+            <span class="day-strip-hint mono" id="dayStripHint">Scorri e seleziona un giorno</span>
+          </div>
+          <div class="day-strip-wrap">
+            <button
+              type="button"
+              class="day-strip-nav"
+              id="dayStripPrevBtn"
+              aria-label="Scorri ai giorni precedenti"
+              title="Giorni precedenti"
+            >
+              ‹
+            </button>
+            <div
+              class="day-strip-track"
+              id="dayStripTrack"
+              role="group"
+              aria-label="Seleziona un giorno del box office"
+            ></div>
+            <button
+              type="button"
+              class="day-strip-nav"
+              id="dayStripNextBtn"
+              aria-label="Scorri ai giorni successivi"
+              title="Giorni successivi"
+            >
+              ›
+            </button>
+          </div>
+        </section>
+
         <!-- Top 50 Cinecittà News Controls -->
         <div class="controls-strip top50-bar hidden no-print" id="top50Controls">
           <nav class="presets" id="top50WeekendList" role="group" aria-label="Weekend Top 50"></nav>

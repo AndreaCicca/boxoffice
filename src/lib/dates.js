@@ -1,3 +1,5 @@
+export const DAILY_RELEASE_HOUR = 6;
+
 const IT_MONTHS_SHORT = [
   'gen', 'feb', 'mar', 'apr', 'mag', 'giu',
   'lug', 'ago', 'set', 'ott', 'nov', 'dic'
@@ -302,4 +304,102 @@ export function enumerateDates(fromIso, toIso) {
     list.push(addDays(fromIso, i));
   }
   return list;
+}
+
+/**
+ * Return current date and time parts in the Europe/Rome timezone.
+ * Falls back to local Date getters if Intl timezone formatting fails.
+ * @param {Date} now
+ * @returns {{ isoDate: string, hour: number, minute: number, second: number }}
+ */
+export function getRomeDateTimeParts(now = new Date()) {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Rome',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    });
+    const parts = formatter.formatToParts(now);
+    const map = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') {
+        map[part.type] = part.value;
+      }
+    }
+    return {
+      isoDate: `${map.year}-${map.month}-${map.day}`,
+      hour: Number(map.hour) % 24,
+      minute: Number(map.minute),
+      second: Number(map.second)
+    };
+  } catch {
+    return {
+      isoDate: formatIsoDate(now),
+      hour: now.getHours(),
+      minute: now.getMinutes(),
+      second: now.getSeconds()
+    };
+  }
+}
+
+/**
+ * Return true if the current Rome time is strictly before the daily box office release hour.
+ * @param {Date} now
+ * @param {number} releaseHour
+ * @returns {boolean}
+ */
+export function isBeforeDailyReleaseHour(now = new Date(), releaseHour = DAILY_RELEASE_HOUR) {
+  return getRomeDateTimeParts(now).hour < releaseHour;
+}
+
+/**
+ * Return the maximum allowed box office date (YYYY-MM-DD) based on Europe/Rome time:
+ * - Before releaseHour (default 06:00): today - 2
+ * - From releaseHour onward: today - 1
+ * @param {Date} now
+ * @param {number} releaseHour
+ * @returns {string}
+ */
+export function getMaxAvailableBoxOfficeDate(now = new Date(), releaseHour = DAILY_RELEASE_HOUR) {
+  const { isoDate, hour } = getRomeDateTimeParts(now);
+  return hour < releaseHour ? addDays(isoDate, -2) : addDays(isoDate, -1);
+}
+
+/**
+ * Return milliseconds remaining until releaseHour:00:05 Rome time.
+ * Returns 0 if already at or past releaseHour today.
+ * @param {Date} now
+ * @param {number} releaseHour
+ * @returns {number}
+ */
+export function msUntilDailyRelease(now = new Date(), releaseHour = DAILY_RELEASE_HOUR) {
+  const { hour, minute, second } = getRomeDateTimeParts(now);
+  if (hour >= releaseHour) return 0;
+  return (((releaseHour - hour) * 3600) - (minute * 60) - second + 5) * 1000;
+}
+
+/**
+ * Return structured Italian calendar parts for a YYYY-MM-DD date.
+ * @param {string} iso
+ */
+export function getItalianDateParts(iso) {
+  const d = parseIsoDate(iso);
+  const weekdayIndex = d.getDay();
+  const monthIndex = d.getMonth();
+  return {
+    iso,
+    day: d.getDate(),
+    monthIndex,
+    monthShort: IT_MONTHS_SHORT[monthIndex],
+    monthLong: IT_MONTHS_LONG[monthIndex],
+    year: d.getFullYear(),
+    weekdayIndex,
+    weekdayShort: IT_WEEKDAYS_SHORT[weekdayIndex],
+    isWeekend: weekdayIndex === 0 || weekdayIndex === 6
+  };
 }

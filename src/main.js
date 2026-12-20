@@ -1,5 +1,6 @@
 import './styles/main.css';
 import {
+  DAILY_RELEASE_HOUR,
   addDays,
   detectTop50Gaps,
   diffDays,
@@ -9,9 +10,14 @@ import {
   formatItalianRange,
   getCurrentWeekRange,
   getCurrentYearRange,
+  getItalianDateParts,
   getLastWeekendRange,
+  getMaxAvailableBoxOfficeDate,
   getPreviousPeriod,
+  getRomeDateTimeParts,
+  isBeforeDailyReleaseHour,
   isValidIsoDate,
+  msUntilDailyRelease,
   shiftYearIso,
   todayIsoDate
 } from './lib/dates.js';
@@ -50,6 +56,10 @@ const state = {
   from: '',
   to: '',
   latestDate: null,
+  maxDailyDate: null,
+  dayStripStart: '',
+  dayStripEnd: '',
+  releaseTimer: null,
   config: null,
   activePreset: 'last-7',
   top50Index: [],
@@ -82,6 +92,11 @@ const els = {
   viewModeSwitcher: document.getElementById('viewModeSwitcher'),
   modeBtns: [...document.querySelectorAll('.mode-btn')],
   top10Controls: document.getElementById('top10Controls'),
+  dayStripSection: document.getElementById('dayStripSection'),
+  dayStripHint: document.getElementById('dayStripHint'),
+  dayStripPrevBtn: document.getElementById('dayStripPrevBtn'),
+  dayStripNextBtn: document.getElementById('dayStripNextBtn'),
+  dayStripTrack: document.getElementById('dayStripTrack'),
   top50Controls: document.getElementById('top50Controls'),
   top50WeekendList: document.getElementById('top50WeekendList'),
   top50PdfLink: document.getElementById('top50PdfLink'),
@@ -421,6 +436,9 @@ function updateModeUi() {
   }
 
   els.top10Controls.classList.toggle('hidden', isTop50);
+  if (els.dayStripSection) {
+    els.dayStripSection.classList.toggle('hidden', isTop50);
+  }
   els.top50Controls.classList.toggle('hidden', !isTop50);
   if (!isTop50 && els.top50MissingNotice) {
     els.top50MissingNotice.classList.add('hidden');
@@ -487,12 +505,20 @@ function computePresetRange(preset, anchorDate) {
   if (preset === 'season') {
     const cfg = state.config;
     if (cfg && cfg.currentSeasonDateFrom && cfg.currentSeasonDateTo) {
+      const clampedTo =
+        anchorDate && cfg.currentSeasonDateTo > anchorDate
+          ? anchorDate
+          : cfg.currentSeasonDateTo;
+      const compareTo =
+        clampedTo !== cfg.currentSeasonDateTo
+          ? shiftYearIso(clampedTo, -1)
+          : cfg.previousSeasonDateTo || shiftYearIso(clampedTo, -1);
       return {
         from: cfg.currentSeasonDateFrom,
-        to: cfg.currentSeasonDateTo,
+        to: clampedTo,
         orderByPresenze: true,
         compareFrom: cfg.previousSeasonDateFrom || shiftYearIso(cfg.currentSeasonDateFrom, -1),
-        compareTo: cfg.previousSeasonDateTo || shiftYearIso(cfg.currentSeasonDateTo, -1)
+        compareTo
       };
     }
     const seasonStart = `${anchorDate.slice(0, 4)}-11-01`;
@@ -1086,6 +1112,246 @@ function hideBanner() {
   els.stateBanner.classList.add('hidden');
 }
 
+function syncDateInputLimits() {
+  if (!state.latestDate) return;
+  els.fromDateInput.max = state.latestDate;
+  els.toDateInput.max = state.latestDate;
+}
+
+function initDayStripRange() {
+  if (!state.latestDate) return;
+  state.dayStripEnd = state.latestDate;
+  state.dayStripStart = addDays(state.latestDate, -44);
+}
+
+function updateDayStripNavState() {
+  const track = els.dayStripTrack;
+  if (!track || !els.dayStripPrevBtn || !els.dayStripNextBtn) return;
+  const maxScrollLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+  els.dayStripPrevBtn.disabled = track.scrollLeft <= 2;
+  els.dayStripNextBtn.disabled = maxScrollLeft <= 2 || track.scrollLeft >= maxScrollLeft - 2;
+}
+
+function updateDayStripSelection({ scroll = false, behavior = 'smooth' } = {}) {
+  const track = els.dayStripTrack;
+  if (!track) return;
+  const isSingleDay = Boolean(state.from && state.to && state.from === state.to);
+  const isRange = Boolean(state.from && state.to && state.from !== state.to);
+  let focusChip = null;
+
+  for (const chip of track.querySelectorAll('.day-chip[data-date]')) {
+    const date = chip.dataset.date;
+    const isActive = isSingleDay && date === state.from;
+    const inRange = isRange && date >= state.from && date <= state.to;
+    const isEdge = inRange && (date === state.from || date === state.to);
+
+    chip.classList.toggle('active', isActive);
+    chip.classList.toggle('in-range', inRange);
+    chip.classList.toggle('range-edge', isEdge);
+    chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+
+    if (isActive || (isRange && date === state.to)) {
+      focusChip = chip;
+    }
+  }
+
+  if (scroll) {
+    if (behavior === 'auto' && state.to === state.latestDate) {
+      const prevBehavior = track.style.scrollBehavior;
+      track.style.scrollBehavior = 'auto';
+      track.scrollLeft = track.scrollWidth;
+      track.style.scrollBehavior = prevBehavior;
+    } else if (focusChip) {
+      focusChip.scrollIntoView({ behavior, inline: 'center', block: 'nearest' });
+    } else if (behavior === 'auto') {
+      const prevBehavior = track.style.scrollBehavior;
+      track.style.scrollBehavior = 'auto';
+      track.scrollLeft = track.scrollWidth;
+      track.style.scrollBehavior = prevBehavior;
+    }
+  }
+
+  updateDayStripNavState();
+}
+
+function renderDayStrip({ scrollToActive = false, scrollBehavior = 'auto' } = {}) {
+  const track = els.dayStripTrack;
+  if (!track || !state.dayStripStart || !state.dayStripEnd) return;
+  track.innerHTML = '';
+
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.className = 'day-strip-more';
+  moreBtn.title = 'Carica i 30 giorni precedenti';
+  moreBtn.setAttribute('aria-label', 'Carica i 30 giorni precedenti');
+  moreBtn.innerHTML = '<span>←</span><span>+30g</span>';
+  moreBtn.addEventListener('click', () => {
+    const prevWidth = track.scrollWidth;
+    const prevLeft = track.scrollLeft;
+    state.dayStripStart = addDays(state.dayStripStart, -30);
+    renderDayStrip({ scrollToActive: false });
+    const prevBehavior = track.style.scrollBehavior;
+    track.style.scrollBehavior = 'auto';
+    track.scrollLeft = prevLeft + (track.scrollWidth - prevWidth);
+    track.style.scrollBehavior = prevBehavior;
+    updateDayStripNavState();
+  });
+  track.appendChild(moreBtn);
+
+  const dates = enumerateDates(state.dayStripStart, state.dayStripEnd);
+  dates.forEach((date, index) => {
+    const parts = getItalianDateParts(date);
+    if (index === 0 || parts.day === 1) {
+      const divider = document.createElement('span');
+      divider.className = 'day-strip-month mono';
+      divider.setAttribute('aria-hidden', 'true');
+      const yearSuffix = index === 0 || parts.monthIndex === 0 ? ` '${String(parts.year).slice(-2)}` : '';
+      divider.textContent = `${parts.monthShort.toUpperCase()}${yearSuffix}`;
+      track.appendChild(divider);
+    }
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'day-chip';
+    if (parts.isWeekend) chip.classList.add('is-weekend');
+    if (date === state.latestDate) chip.classList.add('is-latest');
+    chip.dataset.date = date;
+    chip.setAttribute('aria-pressed', 'false');
+    chip.setAttribute(
+      'aria-label',
+      date === state.latestDate
+        ? `Ultimo giorno disponibile: ${formatItalianDate(date)}`
+        : `Box office del ${formatItalianDate(date)}`
+    );
+    chip.title = formatItalianDate(date);
+    chip.innerHTML = `
+      <span class="day-chip-dow">${parts.weekdayShort}</span>
+      <span class="day-chip-num">${parts.day}</span>
+      <span class="day-chip-month">${parts.monthShort}</span>
+    `;
+    chip.addEventListener('click', () => {
+      state.activePreset = date === state.latestDate ? 'latest-day' : '';
+      updateActivePresetButtons();
+      loadPeriod(date, date);
+    });
+    chip.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const enabled = [...track.querySelectorAll('.day-chip[data-date]:not(:disabled)')];
+      const idx = enabled.indexOf(chip);
+      if (idx === -1) return;
+      const target = enabled[idx + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (target) target.focus();
+    });
+    track.appendChild(chip);
+  });
+
+  if (state.dayStripEnd === state.latestDate && els.dayStripHint) {
+    const now = new Date();
+    const { isoDate: todayRome } = getRomeDateTimeParts(now);
+    const yesterdayRome = addDays(todayRome, -1);
+
+    if (yesterdayRome > state.latestDate) {
+      const yParts = getItalianDateParts(yesterdayRome);
+      if (yParts.day === 1) {
+        const divider = document.createElement('span');
+        divider.className = 'day-strip-month mono';
+        divider.setAttribute('aria-hidden', 'true');
+        const yearSuffix = yParts.monthIndex === 0 ? ` '${String(yParts.year).slice(-2)}` : '';
+        divider.textContent = `${yParts.monthShort.toUpperCase()}${yearSuffix}`;
+        track.appendChild(divider);
+      }
+
+      const beforeRelease = isBeforeDailyReleaseHour(now);
+      const releaseLabel = `${String(DAILY_RELEASE_HOUR).padStart(2, '0')}:00`;
+      const lockedChip = document.createElement('button');
+      lockedChip.type = 'button';
+      lockedChip.className = 'day-chip is-locked';
+      if (yParts.isWeekend) lockedChip.classList.add('is-weekend');
+      lockedChip.disabled = true;
+      lockedChip.title = beforeRelease
+        ? `Box office del ${formatItalianDate(yesterdayRome)} disponibile dopo le ${releaseLabel}`
+        : `Box office del ${formatItalianDate(yesterdayRome)} non ancora pubblicato`;
+      lockedChip.setAttribute('aria-label', lockedChip.title);
+      lockedChip.innerHTML = `
+        <span class="day-chip-dow">${yParts.weekdayShort}</span>
+        <span class="day-chip-num">${yParts.day}</span>
+        <span class="day-chip-lock">${beforeRelease ? releaseLabel : 'attesa'}</span>
+      `;
+      track.appendChild(lockedChip);
+
+      els.dayStripHint.textContent = beforeRelease
+        ? `${formatItalianDayShort(yesterdayRome)} disponibile dopo le ${releaseLabel}`
+        : `${formatItalianDayShort(yesterdayRome)} non ancora pubblicato`;
+      els.dayStripHint.classList.add('is-gated');
+    } else {
+      els.dayStripHint.textContent = 'Scorri e seleziona un giorno';
+      els.dayStripHint.classList.remove('is-gated');
+    }
+  } else if (els.dayStripHint) {
+    els.dayStripHint.textContent = 'Scorri e seleziona un giorno';
+    els.dayStripHint.classList.remove('is-gated');
+  }
+
+  updateDayStripSelection({ scroll: scrollToActive, behavior: scrollBehavior });
+}
+
+function ensureDateInDayStrip(targetIso) {
+  if (!targetIso || !state.latestDate) return;
+  if (!state.dayStripStart || !state.dayStripEnd) {
+    initDayStripRange();
+    renderDayStrip({ scrollToActive: false });
+    return;
+  }
+  if (targetIso < state.dayStripStart) {
+    if (diffDays(targetIso, state.latestDate) <= 365) {
+      state.dayStripStart = addDays(targetIso, -14);
+      state.dayStripEnd = state.latestDate;
+    } else {
+      state.dayStripStart = addDays(targetIso, -22);
+      const endCandidate = addDays(targetIso, 22);
+      state.dayStripEnd = endCandidate > state.latestDate ? state.latestDate : endCandidate;
+    }
+    renderDayStrip({ scrollToActive: false });
+  } else if (targetIso > state.dayStripEnd && targetIso <= state.latestDate) {
+    state.dayStripStart = addDays(state.latestDate, -44);
+    state.dayStripEnd = state.latestDate;
+    renderDayStrip({ scrollToActive: false });
+  }
+}
+
+function scheduleDailyReleaseRefresh(now = new Date()) {
+  if (state.releaseTimer) {
+    clearTimeout(state.releaseTimer);
+    state.releaseTimer = null;
+  }
+  if (!isBeforeDailyReleaseHour(now)) return;
+  const delayMs = msUntilDailyRelease(now);
+  if (delayMs <= 0 || delayMs > 6 * 3600 * 1000) return;
+
+  state.releaseTimer = setTimeout(async () => {
+    state.releaseTimer = null;
+    try {
+      const freshMax = getMaxAvailableBoxOfficeDate();
+      state.maxDailyDate = freshMax;
+      const { latestDate } = await findLatestAvailableDate(freshMax, 3);
+      if (latestDate && (!state.latestDate || latestDate > state.latestDate)) {
+        state.latestDate = latestDate;
+        syncDateInputLimits();
+        initDayStripRange();
+        renderDayStrip({ scrollToActive: false });
+        els.liveStatus.classList.remove('error');
+        els.liveStatusText.textContent = `Dati live • agg. al ${formatItalianDate(state.latestDate)}`;
+        showToast('Nuovo box office giornaliero disponibile');
+      } else {
+        renderDayStrip({ scrollToActive: false });
+      }
+    } catch {
+      renderDayStrip({ scrollToActive: false });
+    }
+  }, delayMs);
+}
+
 async function loadPeriod(from, to, { orderByPresenze = false, compareFrom, compareTo } = {}) {
   if (state.controller) {
     state.controller.abort();
@@ -1106,10 +1372,28 @@ async function loadPeriod(from, to, { orderByPresenze = false, compareFrom, comp
     [from, to] = [to, from];
   }
 
+  const now = new Date();
+  const maxDailyDate = getMaxAvailableBoxOfficeDate(now);
+  state.maxDailyDate = maxDailyDate;
+  const effectiveMax = state.latestDate && state.latestDate < maxDailyDate ? state.latestDate : maxDailyDate;
+
+  if (to > maxDailyDate) {
+    to = effectiveMax;
+    if (from > to) from = to;
+    const releaseLabel = `${String(DAILY_RELEASE_HOUR).padStart(2, '0')}:00`;
+    if (isBeforeDailyReleaseHour(now)) {
+      showToast(`Box office giornaliero disponibile dopo le ${releaseLabel} — mostrato fino al ${formatItalianDate(to)}`);
+    } else {
+      showToast(`Data non ancora disponibile — mostrato fino al ${formatItalianDate(to)}`);
+    }
+  }
+
   state.from = from;
   state.to = to;
   els.fromDateInput.value = from;
   els.toDateInput.value = to;
+  ensureDateInDayStrip(state.to);
+  updateDayStripSelection({ scroll: true });
   syncUrl();
 
   const contiguous = getPreviousPeriod(from, to);
@@ -1390,7 +1674,7 @@ function bindEvents() {
         const range =
           state.from && state.to
             ? { from: state.from, to: state.to }
-            : computePresetRange(state.activePreset || 'last-7', state.latestDate || todayIsoDate());
+            : computePresetRange(state.activePreset || 'last-7', state.latestDate || getMaxAvailableBoxOfficeDate());
         loadPeriod(range.from, range.to, range);
       }
     });
@@ -1398,12 +1682,23 @@ function bindEvents() {
 
   for (const btn of els.presetBtns) {
     btn.addEventListener('click', () => {
-      const anchor = state.latestDate || todayIsoDate();
+      const anchor = state.latestDate || getMaxAvailableBoxOfficeDate();
       state.activePreset = btn.dataset.preset;
       updateActivePresetButtons();
       const range = computePresetRange(state.activePreset, anchor);
       loadPeriod(range.from, range.to, range);
     });
+  }
+
+  if (els.dayStripPrevBtn && els.dayStripNextBtn && els.dayStripTrack) {
+    const scrollStripBy = (direction) => {
+      const step = Math.max(240, Math.round(els.dayStripTrack.clientWidth * 0.65));
+      els.dayStripTrack.scrollBy({ left: direction * step, behavior: 'smooth' });
+    };
+    els.dayStripPrevBtn.addEventListener('click', () => scrollStripBy(-1));
+    els.dayStripNextBtn.addEventListener('click', () => scrollStripBy(1));
+    els.dayStripTrack.addEventListener('scroll', updateDayStripNavState, { passive: true });
+    window.addEventListener('resize', updateDayStripNavState);
   }
 
   els.dateForm.addEventListener('submit', (e) => {
@@ -1527,7 +1822,9 @@ async function init() {
   const urlFrom = params.get('from');
   const urlTo = params.get('to');
 
-  const today = todayIsoDate();
+  const now = new Date();
+  const maxDailyDate = getMaxAvailableBoxOfficeDate(now);
+  state.maxDailyDate = maxDailyDate;
 
   const [configRes, top50Idx] = await Promise.all([
     fetchConfiguration().catch(() => null),
@@ -1542,20 +1839,28 @@ async function init() {
   }
 
   try {
-    if (configRes && isValidIsoDate(configRes.currentSeasonDateTo)) {
+    const hasValidConfig = Boolean(configRes && isValidIsoDate(configRes.currentSeasonDateTo));
+    if (hasValidConfig) {
       state.config = configRes;
-      state.latestDate = configRes.currentSeasonDateTo;
-    } else {
-      const { latestDate } = await findLatestAvailableDate(today, 10);
-      state.latestDate = latestDate || addDays(today, -1);
     }
+    const candidateDate =
+      hasValidConfig && configRes.currentSeasonDateTo < maxDailyDate
+        ? configRes.currentSeasonDateTo
+        : maxDailyDate;
+    const { latestDate } = await findLatestAvailableDate(candidateDate, 10);
+    state.latestDate = latestDate || candidateDate;
     els.liveStatus.classList.remove('error');
     els.liveStatusText.textContent = `Dati live • agg. al ${formatItalianDate(state.latestDate)}`;
   } catch {
-    state.latestDate = addDays(today, -1);
+    state.latestDate = maxDailyDate;
     els.liveStatus.classList.add('error');
     els.liveStatusText.textContent = 'Errore rilevamento ultimo giorno';
   }
+
+  syncDateInputLimits();
+  initDayStripRange();
+  renderDayStrip({ scrollToActive: true, scrollBehavior: 'auto' });
+  scheduleDailyReleaseRefresh(now);
 
   if (urlView === 'top50' && state.top50Index.length) {
     await loadTop50Weekend(state.activeWeekendId);
