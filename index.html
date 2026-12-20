@@ -11,9 +11,28 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,200..800&family=Newsreader:ital,opsz,wght@0,6..72,400..500;1,6..72,400..500&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,200..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var param = new URLSearchParams(window.location.search).get('theme');
+          var stored = window.localStorage.getItem('bo_theme');
+          var theme =
+            param === 'dark' || param === 'light'
+              ? param
+              : stored === 'dark' || stored === 'light'
+                ? stored
+                : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                  ? 'dark'
+                  : 'light';
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script>
     <link
       rel="icon"
       type="image/svg+xml"
@@ -54,6 +73,18 @@
               <span class="status-dot"></span>
               <span id="liveStatusText">Caricamento dati...</span>
             </div>
+
+            <button
+              type="button"
+              class="theme-toggle no-print"
+              id="themeToggleBtn"
+              aria-label="Attiva modalità scura"
+              aria-pressed="false"
+              title="Cambia tema Chiaro / Scuro"
+            >
+              <span class="theme-toggle-glyph" aria-hidden="true">◐</span>
+              <span class="theme-toggle-label">Scuro</span>
+            </button>
           </div>
         </div>
 

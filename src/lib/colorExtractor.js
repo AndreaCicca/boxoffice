@@ -65,6 +65,12 @@ function makeInkAccent(r, g, b) {
   return rgbToHex(nr, ng, nb);
 }
 
+function makeLightAccent(r, g, b) {
+  const { h, s, l } = rgbToHsl(r, g, b);
+  const [nr, ng, nb] = hslToRgb(h, clamp(s * 1.15, 0.52, 0.90), clamp(l + 0.16, 0.66, 0.78));
+  return rgbToHex(nr, ng, nb);
+}
+
 function colorDistance(a, b) {
   const dr = a.r - b.r;
   const dg = a.g - b.g;
@@ -75,16 +81,16 @@ function colorDistance(a, b) {
 /**
  * Deterministic tasteful editorial fallback palette when a poster is missing or grayscale.
  * @param {string} title
- * @returns {{ primary: string, secondary: string, inkAccent: string }}
+ * @returns {{ primary: string, secondary: string, inkAccent: string, lightAccent: string }}
  */
 export function fallbackPaletteForTitle(title = '') {
   const presets = [
-    { primary: '#D44D31', secondary: '#E59A2B', inkAccent: '#8C2D19' },
-    { primary: '#26779E', secondary: '#D16552', inkAccent: '#184F6B' },
-    { primary: '#3A8759', secondary: '#DB9635', inkAccent: '#225938' },
-    { primary: '#7E4BB3', secondary: '#E06A52', inkAccent: '#4E2A75' },
-    { primary: '#C46F24', secondary: '#3B7E96', inkAccent: '#824614' },
-    { primary: '#C23855', secondary: '#407D8A', inkAccent: '#822035' }
+    { primary: '#D44D31', secondary: '#E59A2B', inkAccent: '#8C2D19', lightAccent: '#F28A72' },
+    { primary: '#26779E', secondary: '#D16552', inkAccent: '#184F6B', lightAccent: '#6DC0E8' },
+    { primary: '#3A8759', secondary: '#DB9635', inkAccent: '#225938', lightAccent: '#6CD496' },
+    { primary: '#7E4BB3', secondary: '#E06A52', inkAccent: '#4E2A75', lightAccent: '#C29BF0' },
+    { primary: '#C46F24', secondary: '#3B7E96', inkAccent: '#824614', lightAccent: '#EEAA60' },
+    { primary: '#C23855', secondary: '#407D8A', inkAccent: '#822035', lightAccent: '#F07C95' }
   ];
   let hash = 0;
   for (let i = 0; i < title.length; i += 1) {
@@ -97,7 +103,7 @@ export function fallbackPaletteForTitle(title = '') {
  * Load a CORS-enabled poster image into an offscreen canvas and extract primary/secondary colors.
  * @param {string} imageUrl
  * @param {string} titleFallback
- * @returns {Promise<{ primary: string, secondary: string, inkAccent: string }>}
+ * @returns {Promise<{ primary: string, secondary: string, inkAccent: string, lightAccent: string }>}
  */
 export function extractPaletteFromImage(imageUrl, titleFallback = '') {
   if (!imageUrl || typeof document === 'undefined') {
@@ -189,6 +195,7 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
 
         const primary = tuneWashColor(first.r, first.g, first.b);
         const inkAccent = makeInkAccent(first.r, first.g, first.b);
+        const lightAccent = makeLightAccent(first.r, first.g, first.b);
 
         let secondary;
         if (second) {
@@ -203,7 +210,7 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
           secondary = rgbToHex(sr, sg, sb);
         }
 
-        resolve({ primary, secondary, inkAccent });
+        resolve({ primary, secondary, inkAccent, lightAccent });
       } catch {
         resolve(fallbackPaletteForTitle(titleFallback));
       }

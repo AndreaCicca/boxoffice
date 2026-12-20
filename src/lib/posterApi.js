@@ -1,6 +1,6 @@
 import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.js';
 
-const CACHE_PREFIX = 'bo_posters_v3:';
+const CACHE_PREFIX = 'bo_posters_v4:';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const PROXY_ENDPOINT = '/api/imdb-suggest';
@@ -290,7 +290,7 @@ async function lookupPosterUrl(film, signal) {
  * Resolve poster URLs and extracted color palette for a single film.
  * @param {object} film
  * @param {{ signal?: AbortSignal }} options
- * @returns {Promise<{ posterUrl: string, thumbUrl: string, palette: { primary: string, secondary: string, inkAccent: string } }>}
+ * @returns {Promise<{ posterUrl: string, thumbUrl: string, palette: { primary: string, secondary: string, inkAccent: string, lightAccent: string } }>}
  */
 export async function resolveFilmVisual(film, { signal } = {}) {
   const key = normalizeKey(film);

@@ -78,6 +78,7 @@ const els = {
   loadingBar: document.getElementById('loadingBar'),
   liveStatus: document.getElementById('liveStatus'),
   liveStatusText: document.getElementById('liveStatusText'),
+  themeToggleBtn: document.getElementById('themeToggleBtn'),
   viewModeSwitcher: document.getElementById('viewModeSwitcher'),
   modeBtns: [...document.querySelectorAll('.mode-btn')],
   top10Controls: document.getElementById('top10Controls'),
@@ -168,6 +169,54 @@ function getMonogram(title = '') {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
+function isDarkTheme() {
+  return document.documentElement.dataset.theme === 'dark';
+}
+
+function getPaletteInk(palette) {
+  if (isDarkTheme()) {
+    return palette?.lightAccent || palette?.primary;
+  }
+  return palette?.inkAccent || palette?.primary;
+}
+
+function syncThemeToggleUi() {
+  if (!els.themeToggleBtn) return;
+  const dark = isDarkTheme();
+  els.themeToggleBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+  els.themeToggleBtn.setAttribute(
+    'aria-label',
+    dark ? 'Attiva modalità chiara' : 'Attiva modalità scura'
+  );
+  const label = els.themeToggleBtn.querySelector('.theme-toggle-label');
+  if (label) {
+    label.textContent = dark ? 'Chiaro' : 'Scuro';
+  }
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = normalized;
+  if (persist) {
+    try {
+      window.localStorage.setItem('bo_theme', normalized);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  syncThemeToggleUi();
+  if (state.analysis) {
+    renderCharts();
+  }
+  if (state.selectedFilmId !== null && state.analysis) {
+    const film = state.analysis.films.find((f) => f.progFilm === state.selectedFilmId);
+    const palette =
+      state.visuals.get(state.selectedFilmId)?.palette ||
+      (film ? fallbackPaletteForTitle(film.titolo) : null);
+    renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(palette));
+  }
+}
+
 function applyAtmosphere(c1, c2, c3, { focused = false } = {}) {
   const root = document.documentElement.style;
   if (c1) root.setProperty('--wash-1', c1);
@@ -208,6 +257,7 @@ function renderPodiumPosters() {
     card.style.setProperty('--card-primary', palette.primary);
     card.style.setProperty('--card-secondary', palette.secondary);
     card.style.setProperty('--card-ink', palette.inkAccent);
+    card.style.setProperty('--card-ink-dark', palette.lightAccent || palette.primary);
     card.addEventListener('click', () => openDrawer(f.progFilm));
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
@@ -300,6 +350,9 @@ function updateRowVisual(film, visual) {
     if (visual.palette.primary) rowEl.style.setProperty('--row-color', visual.palette.primary);
     if (visual.palette.secondary) rowEl.style.setProperty('--row-secondary', visual.palette.secondary);
     if (visual.palette.inkAccent) rowEl.style.setProperty('--row-ink', visual.palette.inkAccent);
+    if (visual.palette.lightAccent || visual.palette.primary) {
+      rowEl.style.setProperty('--row-ink-dark', visual.palette.lightAccent || visual.palette.primary);
+    }
   }
 }
 
@@ -324,7 +377,7 @@ function hydrateVisuals(films) {
       }
       if (state.selectedFilmId === film.progFilm) {
         const p = applyDrawerVisual(film, visual);
-        renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, p.inkAccent || p.primary);
+        renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
       }
     }
   });
@@ -650,7 +703,7 @@ function renderTable() {
     td.colSpan = isTop50 ? 12 : 10;
     td.style.textAlign = 'center';
     td.style.padding = '24px';
-    td.style.color = '#8a8880';
+    td.style.color = 'var(--ink-muted)';
     td.textContent = 'Nessun film corrisponde ai filtri selezionati.';
     tr.appendChild(td);
     els.filmsTableBody.appendChild(tr);
@@ -661,9 +714,11 @@ function renderTable() {
 
   for (const f of rows) {
     const ratio = Math.max(0, Math.min(1, f.incasso / maxIncasso));
-    const dynWght = Math.round(380 + ratio * 380);
-    const dynWdth = Math.round(78 + ratio * 22);
-    const dynSize = `${(0.95 + ratio * 0.25).toFixed(3)}rem`;
+    const dynWght = Math.round(300 + ratio * 480);
+    const dynWghtDark = Math.round(260 + ratio * 440);
+    const dynWdth = Math.round(75 + ratio * 25);
+    const dynOpsz = Math.round(18 + ratio * 66);
+    const dynSize = `${(0.94 + ratio * 0.28).toFixed(3)}rem`;
 
     const tr = document.createElement('tr');
     tr.tabIndex = 0;
@@ -673,6 +728,7 @@ function renderTable() {
     tr.style.setProperty('--row-color', rowPalette.primary);
     tr.style.setProperty('--row-secondary', rowPalette.secondary);
     tr.style.setProperty('--row-ink', rowPalette.inkAccent);
+    tr.style.setProperty('--row-ink-dark', rowPalette.lightAccent || rowPalette.primary);
 
     tr.addEventListener('click', () => openDrawer(f.progFilm));
     tr.addEventListener('keydown', (e) => {
@@ -750,7 +806,9 @@ function renderTable() {
     titleSpan.className = 'film-title';
     titleSpan.textContent = f.titolo;
     titleSpan.style.setProperty('--film-wght', String(dynWght));
+    titleSpan.style.setProperty('--film-wght-dark', String(dynWghtDark));
     titleSpan.style.setProperty('--film-wdth', String(dynWdth));
+    titleSpan.style.setProperty('--film-opsz', String(dynOpsz));
     titleSpan.style.setProperty('--film-size', dynSize);
 
     const statusBadge = document.createElement('span');
@@ -860,6 +918,7 @@ function applyDrawerVisual(film, visual) {
   els.filmDrawer.style.setProperty('--drawer-c1', palette.primary);
   els.filmDrawer.style.setProperty('--drawer-c2', palette.secondary);
   els.filmDrawer.style.setProperty('--drawer-ink', palette.inkAccent);
+  els.filmDrawer.style.setProperty('--drawer-ink-dark', palette.lightAccent || palette.primary);
   applyAtmosphere(palette.primary, palette.secondary, palette.primary, { focused: true });
 
   els.drawerPosterWrap.innerHTML = '';
@@ -906,7 +965,7 @@ function openDrawer(progFilm) {
         updateRowVisual(film, visual);
         if (state.selectedFilmId === film.progFilm) {
           const p = applyDrawerVisual(film, visual);
-          renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, p.inkAccent || p.primary);
+          renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
         }
       })
       .catch(() => {});
@@ -992,7 +1051,7 @@ function openDrawer(progFilm) {
   renderDrawerFilmChart(
     els.drawerFilmCanvas,
     history,
-    initialPalette.inkAccent || initialPalette.primary
+    getPaletteInk(initialPalette)
   );
 }
 
@@ -1296,6 +1355,32 @@ function downloadTextFile(filename, content, mimeType) {
 }
 
 function bindEvents() {
+  if (els.themeToggleBtn) {
+    els.themeToggleBtn.addEventListener('click', () => {
+      applyTheme(isDarkTheme() ? 'light' : 'dark', { persist: true });
+    });
+  }
+
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSchemeChange = (e) => {
+      let saved = null;
+      try {
+        saved = window.localStorage.getItem('bo_theme');
+      } catch {
+        saved = null;
+      }
+      if (saved !== 'dark' && saved !== 'light') {
+        applyTheme(e.matches ? 'dark' : 'light', { persist: false });
+      }
+    };
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onSchemeChange);
+    } else if (typeof mq.addListener === 'function') {
+      mq.addListener(onSchemeChange);
+    }
+  }
+
   for (const btn of els.modeBtns) {
     btn.addEventListener('click', () => {
       const targetView = btn.dataset.view;
@@ -1433,6 +1518,7 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  syncThemeToggleUi();
   setLoading(true);
 
   const params = new URLSearchParams(window.location.search);

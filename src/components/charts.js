@@ -34,7 +34,7 @@ Chart.register(
 Chart.defaults.color = '#5A5954';
 Chart.defaults.font.family = "'Bricolage Grotesque', -apple-system, sans-serif";
 
-const EDITORIAL_PALETTE = [
+const EDITORIAL_PALETTE_LIGHT = [
   '#141413',
   '#C43723',
   '#9B6A12',
@@ -47,17 +47,73 @@ const EDITORIAL_PALETTE = [
   '#D6D3CD'
 ];
 
-const TOOLTIP_STYLE = {
-  backgroundColor: '#141413',
-  titleColor: '#F6F4EE',
-  bodyColor: '#F6F4EE',
-  borderColor: 'rgba(20, 20, 19, 0.2)',
-  borderWidth: 1,
-  cornerRadius: 3,
-  padding: 10
-};
+const EDITORIAL_PALETTE_DARK = [
+  '#F3EFE6',
+  '#F06449',
+  '#E2AE48',
+  '#52C97E',
+  '#8EA4BA',
+  '#B6ACA0',
+  '#5CC3E0',
+  '#7D776E',
+  '#A992F8',
+  '#4F4B45'
+];
 
-const GRID_COLOR = 'rgba(20, 20, 19, 0.08)';
+function getChartTheme() {
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+
+  if (isDark) {
+    return {
+      isDark: true,
+      ink: '#F3EFE6',
+      inkSecondary: '#B6B0A4',
+      grid: 'rgba(243, 239, 230, 0.10)',
+      paper: '#0E0D0C',
+      vermilion: '#F06449',
+      vermilionRgba: (a) => `rgba(240, 100, 73, ${a})`,
+      bronze: '#E2AE48',
+      barMain: '#D8D1C4',
+      barMarket: 'rgba(243, 239, 230, 0.82)',
+      top3: ['#F06449', '#F3EFE6', '#52C97E'],
+      palette: EDITORIAL_PALETTE_DARK,
+      tooltip: {
+        backgroundColor: '#1C1A18',
+        titleColor: '#F3EFE6',
+        bodyColor: '#E4DFD4',
+        borderColor: 'rgba(243, 239, 230, 0.20)',
+        borderWidth: 1,
+        cornerRadius: 3,
+        padding: 10
+      }
+    };
+  }
+
+  return {
+    isDark: false,
+    ink: '#141413',
+    inkSecondary: '#4E4D48',
+    grid: 'rgba(20, 20, 19, 0.08)',
+    paper: '#FAF9F6',
+    vermilion: '#C43723',
+    vermilionRgba: (a) => `rgba(196, 55, 35, ${a})`,
+    bronze: '#9B6A12',
+    barMain: '#242321',
+    barMarket: 'rgba(20, 20, 19, 0.85)',
+    top3: ['#C43723', '#141413', '#166534'],
+    palette: EDITORIAL_PALETTE_LIGHT,
+    tooltip: {
+      backgroundColor: '#141413',
+      titleColor: '#F6F4EE',
+      bodyColor: '#F6F4EE',
+      borderColor: 'rgba(20, 20, 19, 0.2)',
+      borderWidth: 1,
+      cornerRadius: 3,
+      padding: 10
+    }
+  };
+}
 
 function truncate(str, max = 28) {
   return str.length > max ? `${str.slice(0, max - 1)}…` : str;
@@ -66,6 +122,7 @@ function truncate(str, max = 28) {
 const instances = new Map();
 
 function upsertChart(id, canvas, config) {
+  Chart.defaults.color = getChartTheme().inkSecondary;
   const existing = instances.get(id);
   if (existing) {
     existing.destroy();
@@ -95,8 +152,9 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
     return f.incasso;
   });
 
-  const leadColor = metric === 'allIncasso' ? '#9B6A12' : '#C43723';
-  const barColors = sorted.map((_, idx) => (idx === 0 ? leadColor : '#242321'));
+  const theme = getChartTheme();
+  const leadColor = metric === 'allIncasso' ? theme.bronze : theme.vermilion;
+  const barColors = sorted.map((_, idx) => (idx === 0 ? leadColor : theme.barMain));
 
   upsertChart('topFilms', canvas, {
     type: 'bar',
@@ -118,7 +176,7 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
       plugins: {
         legend: { display: false },
         tooltip: {
-          ...TOOLTIP_STYLE,
+          ...theme.tooltip,
           callbacks: {
             label(ctx) {
               const v = ctx.parsed.x;
@@ -131,10 +189,10 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
       },
       scales: {
         x: {
-          grid: { color: GRID_COLOR },
+          grid: { color: theme.grid },
           border: { display: false },
           ticks: {
-            color: '#5A5954',
+            color: theme.inkSecondary,
             callback(val) {
               if (metric === 'presenze') return formatInt(val);
               if (metric === 'avgTicket') return `€${Number(val).toFixed(0)}`;
@@ -147,7 +205,7 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
         y: {
           grid: { display: false },
           border: { display: false },
-          ticks: { color: '#141413', font: { size: 11, weight: '500' } }
+          ticks: { color: theme.ink, font: { size: 11, weight: '500' } }
         }
       }
     }
@@ -155,11 +213,12 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
 }
 
 export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market') {
+  const theme = getChartTheme();
   const labels = dailySeries.map((d) => d.label || formatItalianDayShort(d.date, true));
 
   if (mode === 'top3') {
     const top3 = films.slice(0, 3);
-    const top3Colors = ['#C43723', '#141413', '#166534'];
+    const top3Colors = theme.top3;
     const datasets = top3.map((film, idx) => ({
       type: 'line',
       label: truncate(film.titolo, 24),
@@ -186,9 +245,9 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: { position: 'top', labels: { boxWidth: 10, color: '#141413' } },
+          legend: { position: 'top', labels: { boxWidth: 10, color: theme.ink } },
           tooltip: {
-            ...TOOLTIP_STYLE,
+            ...theme.tooltip,
             callbacks: {
               label(ctx) {
                 if (ctx.parsed.y === null || ctx.parsed.y === undefined) {
@@ -200,11 +259,16 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           }
         },
         scales: {
-          x: { grid: { display: false }, border: { display: false } },
+          x: {
+            grid: { display: false },
+            border: { display: false },
+            ticks: { color: theme.inkSecondary }
+          },
           y: {
-            grid: { color: GRID_COLOR },
+            grid: { color: theme.grid },
             border: { display: false },
             ticks: {
+              color: theme.inkSecondary,
               callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
             }
           }
@@ -223,7 +287,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           type: 'bar',
           label: 'Incasso (€)',
           data: dailySeries.map((d) => (d.missing ? null : d.totalIncasso)),
-          backgroundColor: 'rgba(20, 20, 19, 0.85)',
+          backgroundColor: theme.barMarket,
           borderRadius: 2,
           yAxisID: 'y'
         },
@@ -231,8 +295,8 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           type: 'line',
           label: 'Presenze',
           data: dailySeries.map((d) => (d.missing ? null : d.totalPresenze)),
-          borderColor: '#C43723',
-          backgroundColor: '#C43723',
+          borderColor: theme.vermilion,
+          backgroundColor: theme.vermilion,
           spanGaps: false,
           tension: 0.28,
           pointRadius: 3.5,
@@ -246,9 +310,9 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
       maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { position: 'top', labels: { boxWidth: 10, color: '#141413' } },
+        legend: { position: 'top', labels: { boxWidth: 10, color: theme.ink } },
         tooltip: {
-          ...TOOLTIP_STYLE,
+          ...theme.tooltip,
           callbacks: {
             label(ctx) {
               if (ctx.parsed.y === null || ctx.parsed.y === undefined) {
@@ -261,12 +325,17 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
         }
       },
       scales: {
-        x: { grid: { display: false }, border: { display: false } },
+        x: {
+          grid: { display: false },
+          border: { display: false },
+          ticks: { color: theme.inkSecondary }
+        },
         y: {
           position: 'left',
-          grid: { color: GRID_COLOR },
+          grid: { color: theme.grid },
           border: { display: false },
           ticks: {
+            color: theme.inkSecondary,
             callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
           }
         },
@@ -275,6 +344,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           grid: { drawOnChartArea: false },
           border: { display: false },
           ticks: {
+            color: theme.inkSecondary,
             callback: (v) => formatInt(v)
           }
         }
@@ -284,6 +354,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
 }
 
 export function renderDistributorsChart(canvas, byDistributor) {
+  const theme = getChartTheme();
   const top = byDistributor.slice(0, 8);
   upsertChart('distributors', canvas, {
     type: 'bar',
@@ -292,7 +363,7 @@ export function renderDistributorsChart(canvas, byDistributor) {
       datasets: [
         {
           data: top.map((d) => d.incasso),
-          backgroundColor: top.map((_, i) => EDITORIAL_PALETTE[i % EDITORIAL_PALETTE.length]),
+          backgroundColor: top.map((_, i) => theme.palette[i % theme.palette.length]),
           borderRadius: 2,
           barThickness: 16
         }
@@ -305,7 +376,7 @@ export function renderDistributorsChart(canvas, byDistributor) {
       plugins: {
         legend: { display: false },
         tooltip: {
-          ...TOOLTIP_STYLE,
+          ...theme.tooltip,
           callbacks: {
             label(ctx) {
               const item = top[ctx.dataIndex];
@@ -316,16 +387,17 @@ export function renderDistributorsChart(canvas, byDistributor) {
       },
       scales: {
         x: {
-          grid: { color: GRID_COLOR },
+          grid: { color: theme.grid },
           border: { display: false },
           ticks: {
+            color: theme.inkSecondary,
             callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
           }
         },
         y: {
           grid: { display: false },
           border: { display: false },
-          ticks: { color: '#141413', font: { size: 11, weight: '500' } }
+          ticks: { color: theme.ink, font: { size: 11, weight: '500' } }
         }
       }
     }
@@ -333,6 +405,7 @@ export function renderDistributorsChart(canvas, byDistributor) {
 }
 
 export function renderCountriesChart(canvas, byCountry) {
+  const theme = getChartTheme();
   upsertChart('countries', canvas, {
     type: 'doughnut',
     data: {
@@ -340,8 +413,8 @@ export function renderCountriesChart(canvas, byCountry) {
       datasets: [
         {
           data: byCountry.map((c) => c.incasso),
-          backgroundColor: byCountry.map((_, i) => EDITORIAL_PALETTE[i % EDITORIAL_PALETTE.length]),
-          borderColor: '#F6F4EE',
+          backgroundColor: byCountry.map((_, i) => theme.palette[i % theme.palette.length]),
+          borderColor: theme.paper,
           borderWidth: 2
         }
       ]
@@ -353,10 +426,10 @@ export function renderCountriesChart(canvas, byCountry) {
       plugins: {
         legend: {
           position: 'right',
-          labels: { color: '#141413', boxWidth: 11, padding: 12 }
+          labels: { color: theme.ink, boxWidth: 11, padding: 12 }
         },
         tooltip: {
-          ...TOOLTIP_STYLE,
+          ...theme.tooltip,
           callbacks: {
             label(ctx) {
               const item = byCountry[ctx.dataIndex];
@@ -369,21 +442,22 @@ export function renderCountriesChart(canvas, byCountry) {
   });
 }
 
-function hexToRgba(hex, alpha) {
+function hexToRgba(hex, alpha, fallbackRgba) {
   if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) {
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
     const b = parseInt(hex.slice(5, 7), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
-  return `rgba(196, 55, 35, ${alpha})`;
+  return fallbackRgba || `rgba(196, 55, 35, ${alpha})`;
 }
 
-export function renderDrawerFilmChart(canvas, dailyHistory, accentColor = '#C43723') {
+export function renderDrawerFilmChart(canvas, dailyHistory, accentColor) {
+  const theme = getChartTheme();
   const strokeColor =
     typeof accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(accentColor)
       ? accentColor
-      : '#C43723';
+      : theme.vermilion;
   upsertChart('drawerFilm', canvas, {
     type: 'line',
     data: {
@@ -394,7 +468,7 @@ export function renderDrawerFilmChart(canvas, dailyHistory, accentColor = '#C437
           data: dailyHistory.map((d) => d.incasso),
           borderColor: strokeColor,
           pointBackgroundColor: strokeColor,
-          backgroundColor: hexToRgba(strokeColor, 0.14),
+          backgroundColor: hexToRgba(strokeColor, theme.isDark ? 0.2 : 0.14, theme.vermilionRgba(0.14)),
           fill: true,
           tension: 0.28,
           pointRadius: 3.5,
@@ -408,7 +482,7 @@ export function renderDrawerFilmChart(canvas, dailyHistory, accentColor = '#C437
       plugins: {
         legend: { display: false },
         tooltip: {
-          ...TOOLTIP_STYLE,
+          ...theme.tooltip,
           callbacks: {
             label(ctx) {
               const point = dailyHistory[ctx.dataIndex];
@@ -419,11 +493,16 @@ export function renderDrawerFilmChart(canvas, dailyHistory, accentColor = '#C437
         }
       },
       scales: {
-        x: { grid: { display: false }, border: { display: false } },
+        x: {
+          grid: { display: false },
+          border: { display: false },
+          ticks: { color: theme.inkSecondary }
+        },
         y: {
-          grid: { color: GRID_COLOR },
+          grid: { color: theme.grid },
           border: { display: false },
           ticks: {
+            color: theme.inkSecondary,
             callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
           }
         }
