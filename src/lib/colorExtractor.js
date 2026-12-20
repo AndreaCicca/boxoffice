@@ -52,16 +52,16 @@ function rgbToHex(r, g, b) {
 
 function tuneWashColor(r, g, b) {
   const { h, s, l } = rgbToHsl(r, g, b);
-  // Keep atmospheric watercolor washes luminous and chromatic on warm white paper
-  const tunedS = clamp(s * 1.15, 0.36, 0.82);
-  const tunedL = clamp(l, 0.44, 0.66);
+  // Keep atmospheric washes vivid and chromatic on warm white paper
+  const tunedS = clamp(s * 1.32, 0.50, 0.92);
+  const tunedL = clamp(l * 0.95, 0.38, 0.56);
   const [nr, ng, nb] = hslToRgb(h, tunedS, tunedL);
   return rgbToHex(nr, ng, nb);
 }
 
 function makeInkAccent(r, g, b) {
   const { h, s, l } = rgbToHsl(r, g, b);
-  const [nr, ng, nb] = hslToRgb(h, clamp(s, 0.32, 0.78), clamp(l, 0.24, 0.42));
+  const [nr, ng, nb] = hslToRgb(h, clamp(s * 1.15, 0.45, 0.86), clamp(l, 0.24, 0.38));
   return rgbToHex(nr, ng, nb);
 }
 
@@ -79,12 +79,12 @@ function colorDistance(a, b) {
  */
 export function fallbackPaletteForTitle(title = '') {
   const presets = [
-    { primary: '#C8553D', secondary: '#E09F3E', inkAccent: '#8F3220' },
-    { primary: '#2F6F8F', secondary: '#C46D5E', inkAccent: '#1E4C63' },
-    { primary: '#487A5B', secondary: '#D49A45', inkAccent: '#2B513A' },
-    { primary: '#7A549E', secondary: '#D9725B', inkAccent: '#52346E' },
-    { primary: '#B87333', secondary: '#4C7A8C', inkAccent: '#7C4B1D' },
-    { primary: '#B84357', secondary: '#557B83', inkAccent: '#7E2837' }
+    { primary: '#D44D31', secondary: '#E59A2B', inkAccent: '#8C2D19' },
+    { primary: '#26779E', secondary: '#D16552', inkAccent: '#184F6B' },
+    { primary: '#3A8759', secondary: '#DB9635', inkAccent: '#225938' },
+    { primary: '#7E4BB3', secondary: '#E06A52', inkAccent: '#4E2A75' },
+    { primary: '#C46F24', secondary: '#3B7E96', inkAccent: '#824614' },
+    { primary: '#C23855', secondary: '#407D8A', inkAccent: '#822035' }
   ];
   let hash = 0;
   for (let i = 0; i < title.length; i += 1) {
@@ -142,11 +142,19 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
           const qb = Math.round(b / 24) * 24;
           const key = `${qr},${qg},${qb}`;
 
-          const entry = buckets.get(key) || { rSum: 0, gSum: 0, bSum: 0, count: 0, satSum: 0 };
+          const entry = buckets.get(key) || {
+            rSum: 0,
+            gSum: 0,
+            bSum: 0,
+            count: 0,
+            satSum: 0,
+            lSum: 0
+          };
           entry.rSum += r;
           entry.gSum += g;
           entry.bSum += b;
           entry.satSum += s;
+          entry.lSum += l;
           entry.count += 1;
           buckets.set(key, entry);
         }
@@ -162,11 +170,13 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
             const g = entry.gSum / entry.count;
             const b = entry.bSum / entry.count;
             const avgSat = entry.satSum / entry.count;
+            const avgL = entry.lSum / entry.count;
+            const lightWeight = clamp(1.15 - Math.abs(avgL - 0.5) * 1.4, 0.35, 1.15);
             return {
               r,
               g,
               b,
-              score: entry.count * (0.35 + avgSat * 1.45)
+              score: entry.count * (0.2 + Math.pow(avgSat, 1.35) * 2.2) * lightWeight
             };
           })
           .sort((a, b) => b.score - a.score);
@@ -185,7 +195,11 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
           secondary = tuneWashColor(second.r, second.g, second.b);
         } else {
           const { h, s, l } = rgbToHsl(first.r, first.g, first.b);
-          const [sr, sg, sb] = hslToRgb((h + 0.12) % 1, clamp(s * 0.9, 0.3, 0.78), clamp(l + 0.08, 0.48, 0.68));
+          const [sr, sg, sb] = hslToRgb(
+            (h + 0.14) % 1,
+            clamp(s * 1.1, 0.46, 0.88),
+            clamp(l + 0.06, 0.42, 0.58)
+          );
           secondary = rgbToHex(sr, sg, sb);
         }
 

@@ -67,8 +67,9 @@ const state = {
   countryFilter: 'ALL',
   sortKey: 'pos:asc',
   selectedFilmId: null,
+  drawerHistory: [],
   visuals: new Map(),
-  defaultAtmosphere: ['#e4b59f', '#a8c7d4', '#e8cf9a'],
+  defaultAtmosphere: ['#d96b43', '#3b82a6', '#d89b3c'],
   visualController: null,
   controller: null
 };
@@ -167,11 +168,12 @@ function getMonogram(title = '') {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-function applyAtmosphere(c1, c2, c3) {
+function applyAtmosphere(c1, c2, c3, { focused = false } = {}) {
   const root = document.documentElement.style;
   if (c1) root.setProperty('--wash-1', c1);
   if (c2) root.setProperty('--wash-2', c2);
   if (c3) root.setProperty('--wash-3', c3);
+  document.body.classList.toggle('atmosphere-focused', Boolean(focused));
 }
 
 function updateDefaultAtmosphereFromTop3() {
@@ -187,7 +189,7 @@ function updateDefaultAtmosphereFromTop3() {
 
   state.defaultAtmosphere = [c1, c2, c3];
   if (state.selectedFilmId === null) {
-    applyAtmosphere(c1, c2, c3);
+    applyAtmosphere(c1, c2, c3, { focused: false });
   }
 }
 
@@ -203,6 +205,9 @@ function renderPodiumPosters() {
     const card = document.createElement('article');
     card.className = 'podium-card';
     card.tabIndex = 0;
+    card.style.setProperty('--card-primary', palette.primary);
+    card.style.setProperty('--card-secondary', palette.secondary);
+    card.style.setProperty('--card-ink', palette.inkAccent);
     card.addEventListener('click', () => openDrawer(f.progFilm));
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
@@ -210,15 +215,19 @@ function renderPodiumPosters() {
         openDrawer(f.progFilm);
       }
     });
-    card.addEventListener('mouseenter', () => {
+    const focusPodium = () => {
       const p = state.visuals.get(f.progFilm)?.palette || palette;
-      applyAtmosphere(p.primary, p.secondary, p.primary);
-    });
-    card.addEventListener('mouseleave', () => {
+      applyAtmosphere(p.primary, p.secondary, p.primary, { focused: true });
+    };
+    const blurPodium = () => {
       if (state.selectedFilmId === null) {
-        applyAtmosphere(...state.defaultAtmosphere);
+        applyAtmosphere(...state.defaultAtmosphere, { focused: false });
       }
-    });
+    };
+    card.addEventListener('mouseenter', focusPodium);
+    card.addEventListener('focus', focusPodium);
+    card.addEventListener('mouseleave', blurPodium);
+    card.addEventListener('blur', blurPodium);
 
     const box = document.createElement('div');
     box.className = 'podium-poster-box';
@@ -287,8 +296,10 @@ function updateRowVisual(film, visual) {
     }
   }
   const rowEl = els.filmsTableBody.querySelector(`tr[data-film-id="${film.progFilm}"]`);
-  if (rowEl && visual.palette?.primary) {
-    rowEl.style.setProperty('--row-color', visual.palette.primary);
+  if (rowEl && visual.palette) {
+    if (visual.palette.primary) rowEl.style.setProperty('--row-color', visual.palette.primary);
+    if (visual.palette.secondary) rowEl.style.setProperty('--row-secondary', visual.palette.secondary);
+    if (visual.palette.inkAccent) rowEl.style.setProperty('--row-ink', visual.palette.inkAccent);
   }
 }
 
@@ -312,7 +323,8 @@ function hydrateVisuals(films) {
         updateDefaultAtmosphereFromTop3();
       }
       if (state.selectedFilmId === film.progFilm) {
-        applyDrawerVisual(film, visual);
+        const p = applyDrawerVisual(film, visual);
+        renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, p.inkAccent || p.primary);
       }
     }
   });
@@ -659,6 +671,8 @@ function renderTable() {
     const existingVisual = state.visuals.get(f.progFilm);
     const rowPalette = existingVisual?.palette || fallbackPaletteForTitle(f.titolo);
     tr.style.setProperty('--row-color', rowPalette.primary);
+    tr.style.setProperty('--row-secondary', rowPalette.secondary);
+    tr.style.setProperty('--row-ink', rowPalette.inkAccent);
 
     tr.addEventListener('click', () => openDrawer(f.progFilm));
     tr.addEventListener('keydown', (e) => {
@@ -667,15 +681,19 @@ function renderTable() {
         openDrawer(f.progFilm);
       }
     });
-    tr.addEventListener('mouseenter', () => {
+    const focusRow = () => {
       const p = state.visuals.get(f.progFilm)?.palette || rowPalette;
-      applyAtmosphere(p.primary, p.secondary, p.primary);
-    });
-    tr.addEventListener('mouseleave', () => {
+      applyAtmosphere(p.primary, p.secondary, p.primary, { focused: true });
+    };
+    const blurRow = () => {
       if (state.selectedFilmId === null) {
-        applyAtmosphere(...state.defaultAtmosphere);
+        applyAtmosphere(...state.defaultAtmosphere, { focused: false });
       }
-    });
+    };
+    tr.addEventListener('mouseenter', focusRow);
+    tr.addEventListener('focus', focusRow);
+    tr.addEventListener('mouseleave', blurRow);
+    tr.addEventListener('blur', blurRow);
 
     // 1. Rank
     const tdPos = document.createElement('td');
@@ -841,7 +859,8 @@ function applyDrawerVisual(film, visual) {
   const palette = visual?.palette || fallbackPaletteForTitle(film.titolo);
   els.filmDrawer.style.setProperty('--drawer-c1', palette.primary);
   els.filmDrawer.style.setProperty('--drawer-c2', palette.secondary);
-  applyAtmosphere(palette.primary, palette.secondary, palette.primary);
+  els.filmDrawer.style.setProperty('--drawer-ink', palette.inkAccent);
+  applyAtmosphere(palette.primary, palette.secondary, palette.primary, { focused: true });
 
   els.drawerPosterWrap.innerHTML = '';
   if (visual?.posterUrl) {
@@ -867,6 +886,8 @@ function applyDrawerVisual(film, visual) {
       ${palette.secondary.toUpperCase()}
     </span>
   `;
+
+  return palette;
 }
 
 function openDrawer(progFilm) {
@@ -877,14 +898,15 @@ function openDrawer(progFilm) {
   state.selectedFilmId = progFilm;
 
   const existingVisual = state.visuals.get(progFilm);
-  applyDrawerVisual(film, existingVisual);
+  const initialPalette = applyDrawerVisual(film, existingVisual);
   if (!existingVisual) {
     resolveFilmVisual(film)
       .then((visual) => {
         state.visuals.set(film.progFilm, visual);
         updateRowVisual(film, visual);
         if (state.selectedFilmId === film.progFilm) {
-          applyDrawerVisual(film, visual);
+          const p = applyDrawerVisual(film, visual);
+          renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, p.inkAccent || p.primary);
         }
       })
       .catch(() => {});
@@ -964,16 +986,22 @@ function openDrawer(progFilm) {
       };
     });
 
+  state.drawerHistory = history;
   els.drawerBackdrop.classList.remove('hidden');
   els.filmDrawer.classList.remove('hidden');
-  renderDrawerFilmChart(els.drawerFilmCanvas, history);
+  renderDrawerFilmChart(
+    els.drawerFilmCanvas,
+    history,
+    initialPalette.inkAccent || initialPalette.primary
+  );
 }
 
 function closeDrawer() {
   state.selectedFilmId = null;
+  state.drawerHistory = [];
   els.drawerBackdrop.classList.add('hidden');
   els.filmDrawer.classList.add('hidden');
-  applyAtmosphere(...state.defaultAtmosphere);
+  applyAtmosphere(...state.defaultAtmosphere, { focused: false });
 }
 
 function showBanner({ message, isError = false, actionLabel, onAction }) {

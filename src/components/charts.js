@@ -369,7 +369,21 @@ export function renderCountriesChart(canvas, byCountry) {
   });
 }
 
-export function renderDrawerFilmChart(canvas, dailyHistory) {
+function hexToRgba(hex, alpha) {
+  if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(196, 55, 35, ${alpha})`;
+}
+
+export function renderDrawerFilmChart(canvas, dailyHistory, accentColor = '#C43723') {
+  const strokeColor =
+    typeof accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(accentColor)
+      ? accentColor
+      : '#C43723';
   upsertChart('drawerFilm', canvas, {
     type: 'line',
     data: {
@@ -378,8 +392,9 @@ export function renderDrawerFilmChart(canvas, dailyHistory) {
         {
           label: 'Incasso (€)',
           data: dailyHistory.map((d) => d.incasso),
-          borderColor: '#C43723',
-          backgroundColor: 'rgba(196, 55, 35, 0.08)',
+          borderColor: strokeColor,
+          pointBackgroundColor: strokeColor,
+          backgroundColor: hexToRgba(strokeColor, 0.14),
           fill: true,
           tension: 0.28,
           pointRadius: 3.5,
