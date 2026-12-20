@@ -546,7 +546,7 @@ body.mode-top50 select .col-top50-only {
 
 /* Hero Pulse Callout */
 .hero-pulse {
-  border-left: 2px solid color-mix(in srgb, var(--wash-1) 60%, var(--rule));
+  border-left: 1px solid var(--rule);
   padding-left: 24px;
   display: flex;
   flex-direction: column;
@@ -687,7 +687,6 @@ body.mode-top50 select .col-top50-only {
     color-mix(in srgb, var(--card-secondary, var(--wash-2)) 11%, rgba(255, 255, 255, 0.54)) 100%
   );
   border: 1px solid color-mix(in srgb, var(--card-primary, var(--wash-1)) 28%, transparent);
-  border-left: 3px solid var(--card-primary, var(--vermilion));
   transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease,
     transform 0.2s ease;
 }
@@ -700,7 +699,6 @@ body.mode-top50 select .col-top50-only {
     color-mix(in srgb, var(--card-secondary, var(--wash-2)) 18%, rgba(255, 255, 255, 0.58)) 100%
   );
   border-color: color-mix(in srgb, var(--card-primary, var(--wash-1)) 48%, transparent);
-  border-left-color: var(--card-primary, var(--vermilion));
   box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--card-primary, #141413) 48%, transparent);
   transform: translateY(-2px);
 }
@@ -1041,7 +1039,6 @@ body.mode-top50 select .col-top50-only {
     color-mix(in srgb, var(--row-color, #efece4) 24%, rgba(255, 255, 255, 0.52)) 0%,
     color-mix(in srgb, var(--row-secondary, var(--row-color, #efece4)) 14%, rgba(255, 255, 255, 0.36)) 100%
   );
-  box-shadow: inset 3px 0 0 var(--row-color, var(--vermilion));
 }
 
 .film-row-wrap {
@@ -1491,10 +1488,8 @@ body.mode-top50 select .col-top50-only {
   font-size: 1.02rem;
   line-height: 1.55;
   color: var(--ink);
-  border-left: 3px solid var(--drawer-c1, var(--vermilion));
-  background: color-mix(in srgb, var(--drawer-c1, transparent) 9%, transparent);
-  padding: 10px 14px;
-  border-radius: 0 4px 4px 0;
+  border-left: 2px solid var(--vermilion);
+  padding-left: 14px;
 }
 
 .drawer-chart-box {
