@@ -89,6 +89,7 @@ function classifyFilm({
   incassoDeltaPct,
   isPreview,
   isNewRelease,
+  isLongPeriod = false,
   avgTicket,
   marketAvgTicket
 }) {
@@ -96,9 +97,11 @@ function classifyFilm({
     return {
       statusTag: 'Leader',
       statusTone: 'gold',
-      verdict: isNewRelease
-        ? 'Debutto direttamente al comando della classifica per presenze.'
-        : 'Guida la Top 10 nel periodo analizzato.'
+      verdict: isLongPeriod
+        ? 'Titolo al comando della classifica nel periodo analizzato.'
+        : isNewRelease
+          ? 'Debutto direttamente al comando della classifica per presenze.'
+          : 'Guida la Top 10 nel periodo analizzato.'
     };
   }
   if (isPreview) {
@@ -106,6 +109,20 @@ function classifyFilm({
       statusTag: 'Anteprima',
       statusTone: 'violet',
       verdict: 'Proiezioni in anteprima prima della data di uscita ufficiale.'
+    };
+  }
+  if (isLongPeriod) {
+    if (avgTicket > marketAvgTicket * 1.2) {
+      return {
+        statusTag: 'Prezzo premium',
+        statusTone: 'amber',
+        verdict: `Biglietto medio elevato (${formatEur(avgTicket)}), trainato da eventi o sale premium.`
+      };
+    }
+    return {
+      statusTag: '',
+      statusTone: null,
+      verdict: `Posizione #${film.pos} nella classifica del periodo analizzato.`
     };
   }
   if (isNewRelease) {
@@ -179,6 +196,8 @@ export function analyzeBoxOffice({
   pdfUrl = null
 }) {
   const daysCount = Math.max(1, diffDays(from, to) + 1);
+  const isYearOverYear = Boolean(prevFrom && prevTo && Math.abs(diffDays(prevFrom, from)) >= 300);
+  const isLongPeriod = mode !== 'top50' && (daysCount > 30 || isYearOverYear);
   const totalIncasso = current.reduce((s, f) => s + f.incasso, 0);
   const totalPresenze = current.reduce((s, f) => s + f.presenze, 0);
   const avgTicket = totalPresenze > 0 ? totalIncasso / totalPresenze : 0;
@@ -202,7 +221,7 @@ export function analyzeBoxOffice({
   const top3IncassoShare = totalIncasso > 0 ? (top3Incasso / totalIncasso) * 100 : 0;
 
   const films = current.map((film) => {
-    const prevFilm = prevMap.get(film.progFilm) || null;
+    const prevFilm = isLongPeriod ? null : prevMap.get(film.progFilm) || null;
     const inlinePrevPos = mode === 'top50' && film.prevPos ? Number(film.prevPos) : null;
     const inlinePrevIncasso =
       mode === 'top50' && film.prevIncasso !== null && film.prevIncasso !== undefined
@@ -240,9 +259,11 @@ export function analyzeBoxOffice({
       daysSinceRelease !== null && daysSinceRelease >= 0
         ? Math.floor(daysSinceRelease / 7) + 1
         : null;
-    const isNewRelease = Boolean(
-      !isPreview && releaseIso && releaseIso >= newReleaseWindowStart && releaseIso <= to
-    );
+    const isNewRelease = isLongPeriod
+      ? false
+      : Boolean(
+          !isPreview && releaseIso && releaseIso >= newReleaseWindowStart && releaseIso <= to
+        );
 
     const periodShareOfCumulative =
       film.allIncasso > 0 ? Math.min(100, (film.incasso / film.allIncasso) * 100) : 0;
@@ -269,6 +290,7 @@ export function analyzeBoxOffice({
       incassoDeltaPct: filmIncassoDeltaPct,
       isPreview,
       isNewRelease,
+      isLongPeriod,
       avgTicket: filmAvgTicket,
       marketAvgTicket: avgTicket
     });
@@ -285,8 +307,9 @@ export function analyzeBoxOffice({
       prevIncasso: effectivePrevIncasso,
       prevPresenze: effectivePrevPresenze,
       rankDelta,
-      isNewEntry:
-        mode === 'top50'
+      isNewEntry: isLongPeriod
+        ? false
+        : mode === 'top50'
           ? !effectivePrevPos && !isNewRelease && !isPreview
           : !prevFilm && hasPrevious,
       incassoDeltaPct: filmIncassoDeltaPct,
@@ -407,6 +430,7 @@ export function analyzeBoxOffice({
       prevFrom,
       prevTo,
       daysCount,
+      isLongPeriod,
       pdfUrl,
       hasPrevious,
       filmCount: films.length

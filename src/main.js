@@ -428,6 +428,9 @@ function syncUrl() {
 function updateModeUi() {
   const isTop50 = state.viewMode === 'top50';
   document.body.classList.toggle('mode-top50', isTop50);
+  if (isTop50) {
+    document.body.classList.remove('mode-long-period');
+  }
 
   for (const btn of els.modeBtns) {
     const active = btn.dataset.view === state.viewMode;
@@ -720,13 +723,15 @@ function getFilteredSortedFilms() {
 
 function renderTable() {
   const isTop50 = state.analysis?.meta.mode === 'top50';
+  const isLongPeriod = Boolean(state.analysis?.meta.isLongPeriod);
+  document.body.classList.toggle('mode-long-period', isLongPeriod);
   const rows = getFilteredSortedFilms();
   els.filmsTableBody.innerHTML = '';
 
   if (!rows.length) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = isTop50 ? 12 : 10;
+    td.colSpan = isTop50 ? 12 : isLongPeriod ? 8 : 10;
     td.style.textAlign = 'center';
     td.style.padding = '24px';
     td.style.color = 'var(--ink-muted)';
@@ -787,7 +792,7 @@ function renderTable() {
 
     // 2. Rank variation
     const tdVar = document.createElement('td');
-    tdVar.className = 'center';
+    tdVar.className = 'center col-period-compare';
     if (f.isNewEntry) {
       tdVar.innerHTML = `<span class="badge badge-cyan">NEW</span>`;
     } else if (f.rankDelta > 0) {
@@ -837,11 +842,13 @@ function renderTable() {
     titleSpan.style.setProperty('--film-opsz', String(dynOpsz));
     titleSpan.style.setProperty('--film-size', dynSize);
 
-    const statusBadge = document.createElement('span');
-    statusBadge.className = `badge badge-${f.statusTone}`;
-    statusBadge.textContent = f.statusTag;
-
-    titleRow.append(titleSpan, statusBadge);
+    titleRow.append(titleSpan);
+    if (f.statusTag) {
+      const statusBadge = document.createElement('span');
+      statusBadge.className = `badge badge-${f.statusTone}`;
+      statusBadge.textContent = f.statusTag;
+      titleRow.append(statusBadge);
+    }
 
     const distSpan = document.createElement('span');
     distSpan.className = 'film-dist';
@@ -898,7 +905,7 @@ function renderTable() {
 
     // 7. Delta %
     const tdDelta = document.createElement('td');
-    tdDelta.className = 'num';
+    tdDelta.className = 'num col-period-compare';
     if (f.incassoDeltaPct === null) {
       tdDelta.innerHTML = `<span style="color:var(--ink-muted)">—</span>`;
     } else {
@@ -997,9 +1004,12 @@ function openDrawer(progFilm) {
       .catch(() => {});
   }
 
+  const statusBadgeHtml = film.statusTag
+    ? `<span class="badge badge-${film.statusTone}">${film.statusTag}</span>`
+    : '';
   els.drawerBadges.innerHTML = `
     <span class="badge badge-gold">#${film.pos} in classifica</span>
-    <span class="badge badge-${film.statusTone}">${film.statusTag}</span>
+    ${statusBadgeHtml}
     <span class="country-chip">${film.nazione}</span>
   `;
   els.drawerTitle.textContent = film.titolo;

@@ -423,6 +423,10 @@ body.mode-top50 select .col-top50-only {
   display: inline-block;
 }
 
+body.mode-long-period .col-period-compare {
+  display: none;
+}
+
 .live-status {
   display: inline-flex;
   align-items: center;

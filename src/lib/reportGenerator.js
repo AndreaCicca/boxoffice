@@ -248,9 +248,13 @@ export function reportToMarkdown(analysis, report) {
 
   lines.push(`## Classifica ${scopeLabel}`);
   lines.push('');
+  const hideCompareCols = !isTop50 && Boolean(meta.isLongPeriod);
   if (isTop50) {
     lines.push('| # | Var. | Titolo | Naz. | Distribuzione | Sale | Media/sala | Incasso | Δ% | Presenze | Cumulativo |');
     lines.push('| ---: | :---: | --- | :---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
+  } else if (hideCompareCols) {
+    lines.push('| # | Titolo | Naz. | Distribuzione | Incasso | Presenze | Bigl. medio | Cumulativo totale |');
+    lines.push('| ---: | --- | :---: | --- | ---: | ---: | ---: | ---: |');
   } else {
     lines.push('| # | Var. | Titolo | Naz. | Distribuzione | Incasso | Δ% | Presenze | Bigl. medio | Cumulativo totale |');
     lines.push('| ---: | :---: | --- | :---: | --- | ---: | ---: | ---: | ---: | ---: |');
@@ -266,6 +270,10 @@ export function reportToMarkdown(analysis, report) {
     if (isTop50) {
       lines.push(
         `| ${f.pos} | ${varStr} | ${f.titolo} | ${f.nazione} | ${f.distribuzione} | ${formatInt(f.cinemas)} | ${formatEur(f.avgPerCinema, true)} | ${formatEur(f.incasso, true)} | ${formatSignedPct(f.incassoDeltaPct)} | ${formatInt(f.presenze)} | ${formatEur(f.allIncasso, true)} |`
+      );
+    } else if (hideCompareCols) {
+      lines.push(
+        `| ${f.pos} | ${f.titolo} | ${f.nazione} | ${f.distribuzione} | ${formatEur(f.incasso)} | ${formatInt(f.presenze)} | ${formatEur(f.avgTicket)} | ${formatEur(f.allIncasso)} |`
       );
     } else {
       lines.push(
