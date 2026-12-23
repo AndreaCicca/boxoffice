@@ -45,16 +45,22 @@ Per i dettagli sugli endpoint Cinetel interrogati dall'app consulta [docs/CINETE
 ```text
 .
 ├── .github/workflows/
+│   ├── sync-cinetel-db.yml     # Sync giornaliero storico Cinetel + Release SQLite/CSV
 │   └── sync-top50.yml          # Sync settimanale Top 50 su runner macOS
 ├── api/
 │   └── imdb-suggest.js         # Serverless proxy per ricerca locandine IMDb
+├── data/cinetel/               # Archivio JSON partizionato (daily/, snapshots/, state.json)
 ├── docs/
 │   └── CINETEL_API.md          # Documentazione endpoint Cinetel
-├── public/data/top50/          # Archivio JSON statico Top 50 Weekend + index.json
+├── public/data/
+│   ├── cinetel/                # Catalogo pubblico film (films.json) e meta.json
+│   └── top50/                  # Archivio JSON statico Top 50 Weekend + index.json
 ├── scripts/
+│   ├── build-cinetel-sqlite.mjs # Costruisce SQLite, CSV e release notes (node:sqlite)
 │   ├── generate-report.mjs     # Generatore report CLI (Markdown)
 │   ├── ocr-pdf.swift           # Estrattore OCR nativo (Apple Vision)
-│   └── sync-cinecitta-top50.mjs
+│   ├── sync-cinecitta-top50.mjs
+│   └── sync-cinetel-db.mjs     # Sync incrementale, backfill 1994–oggi e refresh date ancora
 ├── src/
 │   ├── components/charts.js    # Grafici Chart.js
 │   ├── lib/                    # Client API, analytics, color extractor, poster & report
@@ -96,6 +102,8 @@ Apri `http://localhost:5173`.
 | `npm run preview` | Anteprima locale della build di produzione |
 | `npm run report` | Genera un report testuale/Markdown da terminale |
 | `npm run sync:top50` | Scarica e analizza i nuovi PDF Top 50 di Cinecittà News *(macOS)* |
+| `npm run sync:db` | Sincronizza lo storico Cinetel (`data/cinetel/` e `public/data/cinetel/`) |
+| `npm run build:db` | Genera `build/cinetel-boxoffice.sqlite` e `build/cinetel-films.csv` |
 
 <details>
 <summary><strong>⚙️ Opzioni avanzate CLI & Sync</strong></summary>
@@ -112,16 +120,38 @@ npm run sync:top50 -- --force
 
 # Importazione di uno specifico PDF Cinecittà News
 npm run sync:top50 -- https://cinecittanews.it/wp-content/uploads/2026/11/link-1.pdf
+
+# Backfill storico completo dal 1994-08-01 (resumabile per anno)
+npm run sync:db -- --backfill-all
+
+# Sync su intervallo esplicito + build SQLite/CSV locale
+npm run sync:db -- --from 2026-12-01 --to 2026-12-15 && npm run build:db
+
+# Refresh di tutti i film tramite date ancora (greedy set cover)
+npm run sync:db -- --refresh-all-anchors
 ```
 
 </details>
 
 ## Automazione
 
+### Database storico Cinetel (giornaliero)
+
+Ogni **giorno alle 06:30 UTC** (dopo il rilascio Cinetel delle 06:00 ora di Roma), il workflow [.github/workflows/sync-cinetel-db.yml](.github/workflows/sync-cinetel-db.yml) esegue:
+
+1. **Sync incrementale e backfill** (`1994-08-01` → oggi) in JSON partizionati per anno (`data/cinetel/daily/`, `data/cinetel/snapshots/`, `public/data/cinetel/films.json`).
+2. **Refresh tramite date ancora** (*greedy set cover*): interroga il numero minimo di date storiche necessarie a mantenere aggiornati `allIncasso` e `allPresenze` anche per i film già usciti dalla Top 10, tracciandone i delta giornalieri in `snapshots/{YYYY}.json`.
+3. **Build SQLite e CSV** con `node:sqlite` (zero dipendenze aggiuntive) e pubblicazione sulla GitHub Release rolling **`database-latest`**:
+   - [`cinetel-boxoffice.sqlite`](https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite)
+   - [`cinetel-films.csv`](https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-films.csv)
+   - [`meta.json`](https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/meta.json)
+
+### Top 50 Weekend (settimanale)
+
 Ogni **venerdì alle 09:00 UTC**, il workflow [.github/workflows/sync-top50.yml](.github/workflows/sync-top50.yml) su `macos-latest` scarica gli eventuali nuovi PDF di Cinecittà News, recupera in automatico i weekend mancanti e aggiorna `public/data/top50/`. Ogni push su `main` attiva il deploy automatico su **Vercel**.
 
 > [!NOTE]
-> Il workflow supporta anche l'avvio manuale (`workflow_dispatch`) con le opzioni `force_resync` e `pdf_url` dalla scheda **Actions** di GitHub.
+> Entrambi i workflow supportano l'avvio manuale (`workflow_dispatch`) dalla scheda **Actions** di GitHub (incluso `backfill_all` e `refresh_all_anchors` per il database Cinetel, e `force_resync`/`pdf_url` per la Top 50).
 
 ## Contribuire
 

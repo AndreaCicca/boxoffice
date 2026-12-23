@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "earliestApiDate": "1994-08-01",
+  "oldestSyncedDate": "2026-12-01",
+  "latestSyncedDate": "2026-12-22",
+  "backfillComplete": false,
+  "missingHistoricalDaysCount": 11810,
+  "lastRunAt": "2026-12-23T23:47:54.763Z",
+  "stats": {
+    "totalFilms": 31,
+    "totalDaysChecked": 22,
+    "totalDaysWithData": 22,
+    "totalDailyRows": 220,
+    "totalSnapshots": 31
+  },
+  "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite"
+}

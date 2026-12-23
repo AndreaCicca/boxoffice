@@ -1,0 +1,440 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+function parseArgs(argv) {
+  const opts = {
+    dataDir: join(process.cwd(), 'data', 'cinetel'),
+    publicDir: join(process.cwd(), 'public', 'data', 'cinetel'),
+    outDir: join(process.cwd(), 'build')
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = argv[i + 1];
+    if (arg === '--data-dir' && next) {
+      opts.dataDir = next;
+      i += 1;
+    } else if (arg === '--public-dir' && next) {
+      opts.publicDir = next;
+      i += 1;
+    } else if (arg === '--out-dir' && next) {
+      opts.outDir = next;
+      i += 1;
+    }
+  }
+  return opts;
+}
+
+function readJsonSafe(filePath, fallback) {
+  if (!existsSync(filePath)) return fallback;
+  return JSON.parse(readFileSync(filePath, 'utf8'));
+}
+
+function loadYearlyDir(dirPath) {
+  const byYear = [];
+  if (!existsSync(dirPath)) return byYear;
+  const files = readdirSync(dirPath)
+    .filter((f) => /^\d{4}\.json$/.test(f))
+    .sort();
+  for (const file of files) {
+    const data = readJsonSafe(join(dirPath, file), {});
+    byYear.push({ year: file.slice(0, 4), data });
+  }
+  return byYear;
+}
+
+function csvEscape(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function removeIfExists(filePath) {
+  try {
+    if (existsSync(filePath)) rmSync(filePath, { force: true });
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function buildSchema(db) {
+  db.exec(`
+    CREATE TABLE meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE films (
+      prog_film INTEGER PRIMARY KEY,
+      titolo TEXT NOT NULL,
+      prima_prog TEXT,
+      nazione TEXT,
+      distribuzione TEXT,
+      all_incasso REAL NOT NULL,
+      all_presenze INTEGER NOT NULL,
+      first_top10_date TEXT NOT NULL,
+      last_top10_date TEXT NOT NULL,
+      anchor_date TEXT NOT NULL,
+      peak_pos INTEGER NOT NULL,
+      days_in_top10 INTEGER NOT NULL,
+      best_day_date TEXT,
+      best_day_incasso REAL NOT NULL,
+      best_day_presenze INTEGER NOT NULL,
+      last_total_change_date TEXT,
+      last_checked_date TEXT NOT NULL
+    );
+
+    CREATE TABLE daily_top10 (
+      date TEXT NOT NULL,
+      pos INTEGER NOT NULL,
+      prog_film INTEGER NOT NULL REFERENCES films(prog_film),
+      incasso REAL NOT NULL,
+      presenze INTEGER NOT NULL,
+      anteprima INTEGER NOT NULL,
+      PRIMARY KEY (date, prog_film)
+    );
+
+    CREATE TABLE film_total_snapshots (
+      as_of_date TEXT NOT NULL,
+      prog_film INTEGER NOT NULL REFERENCES films(prog_film),
+      all_incasso REAL NOT NULL,
+      all_presenze INTEGER NOT NULL,
+      source_date TEXT NOT NULL,
+      PRIMARY KEY (as_of_date, prog_film)
+    );
+
+    CREATE INDEX idx_films_all_incasso ON films(all_incasso DESC);
+    CREATE INDEX idx_films_all_presenze ON films(all_presenze DESC);
+    CREATE INDEX idx_films_prima_prog ON films(prima_prog);
+    CREATE INDEX idx_films_titolo ON films(titolo COLLATE NOCASE);
+    CREATE INDEX idx_films_distribuzione ON films(distribuzione);
+    CREATE INDEX idx_daily_top10_film_date ON daily_top10(prog_film, date);
+    CREATE INDEX idx_snapshots_film_date ON film_total_snapshots(prog_film, as_of_date);
+
+    CREATE VIEW v_film_daily_deltas AS
+    SELECT
+      s.as_of_date,
+      s.prog_film,
+      f.titolo,
+      s.all_incasso,
+      s.all_presenze,
+      ROUND(
+        s.all_incasso - COALESCE(
+          LAG(s.all_incasso) OVER (PARTITION BY s.prog_film ORDER BY s.as_of_date),
+          0
+        ),
+        2
+      ) AS delta_incasso,
+      s.all_presenze - COALESCE(
+        LAG(s.all_presenze) OVER (PARTITION BY s.prog_film ORDER BY s.as_of_date),
+        0
+      ) AS delta_presenze,
+      s.source_date
+    FROM film_total_snapshots s
+    JOIN films f ON f.prog_film = s.prog_film;
+  `);
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const dailyDir = join(opts.dataDir, 'daily');
+  const snapshotsDir = join(opts.dataDir, 'snapshots');
+  const statePath = join(opts.dataDir, 'state.json');
+  const filmsPath = join(opts.publicDir, 'films.json');
+  const metaPath = join(opts.publicDir, 'meta.json');
+
+  mkdirSync(opts.outDir, { recursive: true });
+
+  const state = readJsonSafe(statePath, {});
+  const meta = readJsonSafe(metaPath, {});
+  const films = readJsonSafe(filmsPath, []);
+  const dailyYears = loadYearlyDir(dailyDir);
+  const snapshotYears = loadYearlyDir(snapshotsDir);
+
+  const dbFinalPath = join(opts.outDir, 'cinetel-boxoffice.sqlite');
+  const dbTmpPath = `${dbFinalPath}.tmp`;
+  const csvFinalPath = join(opts.outDir, 'cinetel-films.csv');
+  const csvTmpPath = `${csvFinalPath}.tmp`;
+  const notesFinalPath = join(opts.outDir, 'release-notes.md');
+  const notesTmpPath = `${notesFinalPath}.tmp`;
+
+  for (const p of [
+    dbTmpPath,
+    `${dbTmpPath}-wal`,
+    `${dbTmpPath}-shm`,
+    `${dbFinalPath}-wal`,
+    `${dbFinalPath}-shm`
+  ]) {
+    removeIfExists(p);
+  }
+
+  const db = new DatabaseSync(dbTmpPath);
+  let insertedFilms = 0;
+  let insertedDaily = 0;
+  let insertedSnapshots = 0;
+
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      PRAGMA journal_mode = MEMORY;
+      PRAGMA synchronous = OFF;
+    `);
+    buildSchema(db);
+
+    const insertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
+    const insertFilm = db.prepare(`
+      INSERT INTO films (
+        prog_film, titolo, prima_prog, nazione, distribuzione,
+        all_incasso, all_presenze,
+        first_top10_date, last_top10_date, anchor_date,
+        peak_pos, days_in_top10,
+        best_day_date, best_day_incasso, best_day_presenze,
+        last_total_change_date, last_checked_date
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertDaily = db.prepare(`
+      INSERT INTO daily_top10 (date, pos, prog_film, incasso, presenze, anteprima)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const insertSnapshot = db.prepare(`
+      INSERT INTO film_total_snapshots (as_of_date, prog_film, all_incasso, all_presenze, source_date)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+
+    const filmIdSet = new Set();
+
+    db.exec('BEGIN');
+    try {
+      const metaEntries = {
+        schema_version: state.schemaVersion ?? meta.schemaVersion ?? 1,
+        earliest_api_date: state.earliestApiDate ?? '1994-08-01',
+        oldest_synced_date: state.oldestSyncedDate ?? '',
+        latest_synced_date: state.latestSyncedDate ?? '',
+        backfill_complete: String(Boolean(state.backfillComplete)),
+        missing_historical_days_count: String(state.missingHistoricalDaysCount ?? 0),
+        last_run_at: state.lastRunAt ?? new Date().toISOString(),
+        built_at: new Date().toISOString()
+      };
+      for (const [k, v] of Object.entries(metaEntries)) {
+        insertMeta.run(k, String(v));
+      }
+
+      for (const f of films) {
+        const id = Number(f.progFilm);
+        if (!Number.isFinite(id) || id <= 0) continue;
+        filmIdSet.add(id);
+        insertFilm.run(
+          id,
+          String(f.titolo ?? ''),
+          f.primaProg || null,
+          f.nazione || null,
+          f.distribuzione || null,
+          Number(f.allIncasso) || 0,
+          Math.round(Number(f.allPresenze) || 0),
+          String(f.firstTop10Date ?? ''),
+          String(f.lastTop10Date ?? ''),
+          String(f.anchorDate ?? ''),
+          Math.round(Number(f.peakPos) || 0),
+          Math.round(Number(f.daysInTop10) || 0),
+          f.bestDayDate || null,
+          Number(f.bestDayIncasso) || 0,
+          Math.round(Number(f.bestDayPresenze) || 0),
+          f.lastTotalChangeDate || null,
+          String(f.lastCheckedDate ?? '')
+        );
+        insertedFilms += 1;
+      }
+
+      for (const { data } of dailyYears) {
+        const dates = Object.keys(data).sort();
+        for (const date of dates) {
+          const entries = data[date];
+          if (!Array.isArray(entries)) continue;
+          for (const entry of entries) {
+            const id = Number(entry.progFilm);
+            if (!filmIdSet.has(id)) continue;
+            insertDaily.run(
+              date,
+              Math.round(Number(entry.pos) || 0),
+              id,
+              Number(entry.incasso) || 0,
+              Math.round(Number(entry.presenze) || 0),
+              entry.anteprima ? 1 : 0
+            );
+            insertedDaily += 1;
+          }
+        }
+      }
+
+      for (const { data } of snapshotYears) {
+        const asOfDates = Object.keys(data).sort();
+        for (const asOfDate of asOfDates) {
+          const entries = data[asOfDate];
+          if (!Array.isArray(entries)) continue;
+          for (const entry of entries) {
+            const id = Number(entry.progFilm);
+            if (!filmIdSet.has(id)) continue;
+            insertSnapshot.run(
+              asOfDate,
+              id,
+              Number(entry.allIncasso) || 0,
+              Math.round(Number(entry.allPresenze) || 0),
+              String(entry.sourceDate ?? '')
+            );
+            insertedSnapshots += 1;
+          }
+        }
+      }
+
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const fkErrors = db.prepare('PRAGMA foreign_key_check').all();
+    if (fkErrors.length > 0) {
+      throw new Error(`Foreign key check fallito: ${fkErrors.length} violazioni.`);
+    }
+
+    const integrityRow = db.prepare('PRAGMA integrity_check').get();
+    if (!integrityRow || integrityRow.integrity_check !== 'ok') {
+      throw new Error(`Integrity check fallito: ${JSON.stringify(integrityRow)}`);
+    }
+
+    db.exec('ANALYZE;');
+    db.exec('PRAGMA journal_mode = DELETE;');
+    db.exec('VACUUM;');
+  } finally {
+    db.close();
+  }
+
+  renameSync(dbTmpPath, dbFinalPath);
+
+  // Build CSV sorted by allIncasso DESC
+  const csvColumns = [
+    'prog_film',
+    'titolo',
+    'prima_prog',
+    'nazione',
+    'distribuzione',
+    'all_incasso',
+    'all_presenze',
+    'first_top10_date',
+    'last_top10_date',
+    'anchor_date',
+    'peak_pos',
+    'days_in_top10',
+    'best_day_date',
+    'best_day_incasso',
+    'best_day_presenze',
+    'last_total_change_date',
+    'last_checked_date'
+  ];
+
+  const sortedFilms = [...films].sort((a, b) => (b.allIncasso || 0) - (a.allIncasso || 0));
+  const csvLines = [csvColumns.join(',')];
+  for (const f of sortedFilms) {
+    csvLines.push(
+      [
+        f.progFilm,
+        f.titolo,
+        f.primaProg || '',
+        f.nazione || '',
+        f.distribuzione || '',
+        Number(f.allIncasso || 0).toFixed(2),
+        Math.round(Number(f.allPresenze) || 0),
+        f.firstTop10Date || '',
+        f.lastTop10Date || '',
+        f.anchorDate || '',
+        Math.round(Number(f.peakPos) || 0),
+        Math.round(Number(f.daysInTop10) || 0),
+        f.bestDayDate || '',
+        Number(f.bestDayIncasso || 0).toFixed(2),
+        Math.round(Number(f.bestDayPresenze) || 0),
+        f.lastTotalChangeDate || '',
+        f.lastCheckedDate || ''
+      ]
+        .map(csvEscape)
+        .join(',')
+    );
+  }
+  writeFileSync(csvTmpPath, `${csvLines.join('\n')}\n`, 'utf8');
+  renameSync(csvTmpPath, csvFinalPath);
+
+  const dbSize = formatBytes(statSync(dbFinalPath).size);
+  const csvSize = formatBytes(statSync(csvFinalPath).size);
+
+  const notes = [
+    '# Cinetel Box Office Database (Latest)',
+    '',
+    'Database storico degli incassi e delle presenze del box office italiano costruito automaticamente ogni giorno dalle API pubbliche Cinetel (`api30.cinetel.it`).',
+    '',
+    'I totali cumulativi (`all_incasso` / `all_presenze`) dei film recenti vengono aggiornati tramite **date ancora minime** (greedy set cover) così da continuare a tracciarne l’incasso totale anche dopo l’uscita dalla Top 10 giornaliera.',
+    '',
+    '## Statistiche archivio',
+    '',
+    `- **Copertura date:** \`${state.oldestSyncedDate || 'N/D'}\` → \`${state.latestSyncedDate || 'N/D'}\``,
+    `- **Backfill dal 1994-08-01:** ${state.backfillComplete ? 'Completo' : `In corso (${state.missingHistoricalDaysCount ?? 0} giorni mancanti)`}`,
+    `- **Ultimo aggiornamento:** \`${state.lastRunAt || new Date().toISOString()}\``,
+    `- **Film unici (\`films\`):** ${insertedFilms.toLocaleString('it-IT')}`,
+    `- **Righe Top 10 giornaliera (\`daily_top10\`):** ${insertedDaily.toLocaleString('it-IT')}`,
+    `- **Snapshot totali cumulativi (\`film_total_snapshots\`):** ${insertedSnapshots.toLocaleString('it-IT')}`,
+    `- **Asset:** \`cinetel-boxoffice.sqlite\` (${dbSize}), \`cinetel-films.csv\` (${csvSize}), \`meta.json\``,
+    '',
+    '## Schema SQLite',
+    '',
+    '- `meta(key, value)` — metadata e stato copertura',
+    '- `films(prog_film, titolo, prima_prog, nazione, distribuzione, all_incasso, all_presenze, first_top10_date, last_top10_date, anchor_date, peak_pos, days_in_top10, best_day_date, best_day_incasso, best_day_presenze, last_total_change_date, last_checked_date)`',
+    '- `daily_top10(date, pos, prog_film, incasso, presenze, anteprima)`',
+    '- `film_total_snapshots(as_of_date, prog_film, all_incasso, all_presenze, source_date)`',
+    '- `v_film_daily_deltas` — view con `delta_incasso` e `delta_presenze` tra snapshot consecutivi',
+    '',
+    '## Esempi di query SQL',
+    '',
+    '```sql',
+    '-- Top 20 incassi storici totali',
+    'SELECT prog_film, titolo, prima_prog, all_incasso, all_presenze, peak_pos, days_in_top10',
+    'FROM films',
+    'ORDER BY all_incasso DESC',
+    'LIMIT 20;',
+    '',
+    '-- Ricerca film specifico (es. Madoka) con data ancora e ultimo controllo',
+    "SELECT * FROM films WHERE titolo LIKE '%MADOKA%';",
+    '',
+    '-- Progressione giornaliera cumulativa tramite snapshot',
+    'SELECT as_of_date, all_incasso, delta_incasso, all_presenze, delta_presenze, source_date',
+    'FROM v_film_daily_deltas',
+    'WHERE prog_film = 23015',
+    'ORDER BY as_of_date;',
+    '```'
+  ];
+
+  writeFileSync(notesTmpPath, `${notes.join('\n')}\n`, 'utf8');
+  renameSync(notesTmpPath, notesFinalPath);
+
+  console.log(
+    `Build SQLite completata: ${dbFinalPath} (${dbSize}) | CSV: ${csvFinalPath} (${csvSize}) | films=${insertedFilms}, daily=${insertedDaily}, snapshots=${insertedSnapshots}`
+  );
+}
+
+main();

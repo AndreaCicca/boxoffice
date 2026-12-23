@@ -1,0 +1,129 @@
+name: Sync Cinetel Box Office Database
+
+on:
+  schedule:
+    # Ogni giorno alle 06:30 UTC (07:30 CET / 08:30 CEST), dopo il rilascio Cinetel delle 06:00 Europe/Rome
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+    inputs:
+      backfill_all:
+        description: 'Recupera tutte le date storiche mancanti dal 1994-08-01'
+        required: false
+        type: boolean
+        default: false
+      backfill_days:
+        description: 'Numero massimo di giorni storici mancanti da recuperare in questo run'
+        required: false
+        type: string
+        default: '1500'
+      active_lookback_days:
+        description: 'Finestra in giorni per il refresh delle date ancora dei film attivi'
+        required: false
+        type: string
+        default: '365'
+      refresh_all_anchors:
+        description: 'Esegue il refresh tramite date ancora su tutti i film in archivio'
+        required: false
+        type: boolean
+        default: false
+      from_date:
+        description: 'Data iniziale esplicita YYYY-MM-DD (opzionale)'
+        required: false
+        type: string
+        default: ''
+      to_date:
+        description: 'Data finale esplicita YYYY-MM-DD (opzionale)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-cinetel-db
+  cancel-in-progress: false
+
+jobs:
+  sync-db:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Sync Cinetel historical JSON database
+        run: |
+          ARGS=()
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ -n "${{ inputs.from_date }}" ]; then
+              ARGS+=(--from "${{ inputs.from_date }}")
+            fi
+            if [ -n "${{ inputs.to_date }}" ]; then
+              ARGS+=(--to "${{ inputs.to_date }}")
+            fi
+            if [ "${{ inputs.backfill_all }}" = "true" ]; then
+              ARGS+=(--backfill-all)
+            elif [ -n "${{ inputs.backfill_days }}" ]; then
+              ARGS+=(--backfill-days "${{ inputs.backfill_days }}")
+            fi
+            if [ -n "${{ inputs.active_lookback_days }}" ]; then
+              ARGS+=(--active-lookback-days "${{ inputs.active_lookback_days }}")
+            fi
+            if [ "${{ inputs.refresh_all_anchors }}" = "true" ]; then
+              ARGS+=(--refresh-all-anchors)
+            fi
+          else
+            ARGS+=(--backfill-days 1500 --active-lookback-days 365)
+          fi
+
+          node scripts/sync-cinetel-db.mjs "${ARGS[@]}"
+
+      - name: Build SQLite database and CSV export
+        run: node scripts/build-cinetel-sqlite.mjs
+
+      - name: Commit and push updated JSON database to main
+        run: |
+          if [ -z "$(git status --porcelain data/cinetel/ public/data/cinetel/)" ]; then
+            echo "Nessuna modifica ai dati JSON Cinetel — nessun commit creato."
+            exit 0
+          fi
+
+          LATEST_DATE=$(node -e "const s = require('./data/cinetel/state.json'); console.log(s.latestSyncedDate || 'latest');")
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/cinetel/ public/data/cinetel/
+          git commit -m "chore(db): aggiorna database storico Cinetel (${LATEST_DATE})"
+          git pull --rebase origin main
+          git push origin main
+
+      - name: Publish rolling GitHub Release database-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view database-latest >/dev/null 2>&1; then
+            gh release upload database-latest \
+              build/cinetel-boxoffice.sqlite \
+              build/cinetel-films.csv \
+              public/data/cinetel/meta.json \
+              --clobber
+            gh release edit database-latest \
+              --title "Cinetel Box Office Database (Latest)" \
+              --notes-file build/release-notes.md \
+              --latest
+          else
+            gh release create database-latest \
+              build/cinetel-boxoffice.sqlite \
+              build/cinetel-films.csv \
+              public/data/cinetel/meta.json \
+              --title "Cinetel Box Office Database (Latest)" \
+              --notes-file build/release-notes.md \
+              --latest
+          fi

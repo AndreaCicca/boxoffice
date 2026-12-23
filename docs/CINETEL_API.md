@@ -88,6 +88,12 @@ Restituisce la **Top 10** dei film al box office italiano per l'intervallo speci
 | `numSale` | `number` | Sempre `0` su questo endpoint pubblico |
 | `anteprima` | `boolean` | Flag anteprima (alcune proiezioni anticipate hanno comunque `anteprima: false` e `primaProg > dateTo`) |
 
+#### Copertura storica verificata
+- **Prima data disponibile:** **`1994-08-01`** (`1994-07-31` e tutte le date precedenti restituiscono `HTTP 204 No Content`).
+- **Valuta storica:** gli importi precedenti all'adozione dell'euro risultano già convertiti in EUR.
+- **Giorni senza dati:** le giornate di chiusura sale (es. lockdown 2020 come `2020-04-15`) o i giorni non ancora consolidati restituiscono `HTTP 204 No Content`.
+- **Aggiornamento retroattivo dei cumulativi:** `allIncasso` e `allPresenze` restituiscono **sempre il totale aggiornato alla data corrente**, anche interrogando una data vecchia. Di conseguenza, qualsiasi film entrato almeno una volta in Top 10 resta monitorabile nel tempo interrogando una sua *data ancora* (es. `2026-12-10` per *Puella Magi Madoka Magica The Movie*, `progFilm: 23015`, uscito dalla Top 10 già il `2026-12-11` ma ancora aggiornato interrogando il `2026-12-10`).
+
 ---
 
 ### 2.3 `GET /api/Home/studiericerche/{maxRecord}` & Download PDF
