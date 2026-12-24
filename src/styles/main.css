@@ -1680,31 +1680,6 @@ html[data-theme='dark'] .bo-table tbody tr:focus-visible .film-title {
   color: var(--ink-secondary);
 }
 
-.share-bar-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.share-bar-track {
-  width: 72px;
-  height: 3px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: var(--rule);
-}
-
-.share-bar-fill {
-  height: 100%;
-  border-radius: 2px;
-  background: var(--row-ink, var(--ink));
-}
-
-html[data-theme='dark'] .share-bar-fill {
-  background: var(--row-ink-dark, var(--row-color, var(--ink)));
-}
-
 .var-up {
   color: var(--forest);
   font-family: var(--font-mono);
@@ -2130,17 +2105,9 @@ html[data-theme='dark'] .drawer-verdict {
 
 .archive-category-bar {
   display: flex;
-  flex-wrap: nowrap;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding: 2px 1px 4px;
-  -webkit-overflow-scrolling: touch;
-}
-
-.archive-category-bar::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  gap: 7px 6px;
+  padding: 2px 0 4px;
 }
 
 .cat-chip {

@@ -973,17 +973,10 @@ function renderTable() {
     tdAvgCinema.className = 'num col-top50-only';
     tdAvgCinema.textContent = f.avgPerCinema ? formatEur(f.avgPerCinema, true) : '—';
 
-    // 6. Period incasso + share bar
+    // 6. Period incasso
     const tdInc = document.createElement('td');
     tdInc.className = 'num';
-    tdInc.innerHTML = `
-      <div class="share-bar-wrap">
-        <strong>${formatEur(f.incasso, isTop50)}</strong>
-        <div class="share-bar-track">
-          <div class="share-bar-fill" style="width:${Math.min(100, f.incassoShare).toFixed(1)}%"></div>
-        </div>
-      </div>
-    `;
+    tdInc.innerHTML = `<strong>${formatEur(f.incasso, isTop50)}</strong>`;
 
     // 7. Delta %
     const tdDelta = document.createElement('td');
@@ -1515,14 +1508,7 @@ function renderArchiveView() {
 
     const tdInc = document.createElement('td');
     tdInc.className = 'num';
-    tdInc.innerHTML = `
-      <div class="share-bar-wrap">
-        <strong>${formatEur(f.allIncasso, false)}</strong>
-        <div class="share-bar-track">
-          <div class="share-bar-fill" style="width:${(ratio * 100).toFixed(1)}%"></div>
-        </div>
-      </div>
-    `;
+    tdInc.innerHTML = `<strong>${formatEur(f.allIncasso, false)}</strong>`;
 
     tr.append(tdRank, tdFilm, tdNat, tdRelease, tdPeak, tdDays, tdBest, tdPres, tdInc);
     els.archiveTableBody.appendChild(tr);
