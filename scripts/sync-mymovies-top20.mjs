@@ -156,6 +156,8 @@ function normalizePosterUrl(raw) {
   url = url.replace(/^http:\/\/www\.mymovies\.it\/filmclub\//i, 'https://pad.mymovies.it/filmclub/');
   url = url.replace(/^https:\/\/www\.mymovies\.it\/filmclub\//i, 'https://pad.mymovies.it/filmclub/');
   url = url.replace(/^http:\/\//i, 'https://');
+  url = url.replace(/%2F/gi, '/');
+  url = url.replace(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/imm2\.jpg(\?.*)?$/i, '$1/imm.jpg$2');
   if (!/^https:\/\/pad\.mymovies\.it\//i.test(url) && !/^https:\/\/www\.mymovies\.it\//i.test(url)) {
     return url;
   }

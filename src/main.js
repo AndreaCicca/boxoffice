@@ -321,17 +321,41 @@ function updateDefaultAtmosphereFromTop3() {
   }
 }
 
-function attachPosterFallback(img, fallbackUrl) {
-  if (!fallbackUrl || fallbackUrl === img.src) return;
-  img.addEventListener(
-    'error',
-    () => {
-      if (img.dataset.fallbackApplied) return;
-      img.dataset.fallbackApplied = '1';
-      img.src = fallbackUrl;
-    },
-    { once: true }
+function getMymoviesFallbackUrls(rawUrl) {
+  if (!rawUrl) return [];
+  const clean = String(rawUrl).replace(/%2F/gi, '/');
+  const m = clean.match(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/[^/?#]+(\?.*)?$/i);
+  if (!m) return [clean];
+  const base = m[1];
+  const qs = m[2] || '';
+  return [...new Set([`${base}/imm.jpg${qs}`, `${base}/locandina.jpg${qs}`, `${base}/mini.jpg${qs}`, `${base}/imm2.jpg${qs}`])];
+}
+
+function attachPosterFallback(img, fallbacks, onExhausted) {
+  const queue = (Array.isArray(fallbacks) ? fallbacks : fallbacks ? [fallbacks] : []).filter(
+    (u) => u && u !== img.src
   );
+  let idx = 0;
+  img.addEventListener('error', () => {
+    while (idx < queue.length) {
+      const next = queue[idx];
+      idx += 1;
+      if (next && next !== img.src) {
+        img.src = next;
+        return;
+      }
+    }
+    if (onExhausted) onExhausted();
+  });
+}
+
+function showMonogramInContainer(container, className, title) {
+  if (!container) return;
+  container.innerHTML = '';
+  const mono = document.createElement('span');
+  mono.className = className;
+  mono.textContent = getMonogram(title);
+  container.appendChild(mono);
 }
 
 function getFilmKeyForVisual(film) {
@@ -383,7 +407,11 @@ function renderPodiumPosters() {
       img.src = visual.posterUrl;
       img.alt = `Locandina ${f.titolo}`;
       img.loading = 'eager';
-      attachPosterFallback(img, visual.fallbackPosterUrl);
+      attachPosterFallback(
+        img,
+        visual.fallbackUrls?.length ? visual.fallbackUrls : visual.fallbackPosterUrl,
+        () => showMonogramInContainer(box, 'poster-monogram', f.titolo)
+      );
       box.appendChild(img);
     } else {
       const mono = document.createElement('span');
@@ -437,7 +465,11 @@ function updateRowVisual(film, visual) {
         img.src = visual.thumbUrl;
         img.alt = '';
         img.loading = 'lazy';
-        attachPosterFallback(img, visual.fallbackPosterUrl);
+        attachPosterFallback(
+          img,
+          visual.fallbackUrls?.length ? visual.fallbackUrls : visual.fallbackPosterUrl,
+          () => showMonogramInContainer(thumbBox, 'film-thumb-mono', film.titolo)
+        );
         thumbBox.appendChild(img);
       } else {
         const mono = document.createElement('span');
@@ -942,7 +974,11 @@ function renderTable() {
       img.src = existingVisual.thumbUrl;
       img.alt = '';
       img.loading = 'lazy';
-      attachPosterFallback(img, existingVisual.fallbackPosterUrl);
+      attachPosterFallback(
+        img,
+        existingVisual.fallbackUrls?.length ? existingVisual.fallbackUrls : existingVisual.fallbackPosterUrl,
+        () => showMonogramInContainer(thumbBox, 'film-thumb-mono', f.titolo)
+      );
       thumbBox.appendChild(img);
     } else {
       const mono = document.createElement('span');
@@ -1076,21 +1112,29 @@ function applyDrawerVisual(film, visual) {
   const hasBoth = Boolean(itUrl && imdbUrl && itUrl !== imdbUrl);
 
   let activeUrl = visual?.posterUrl || '';
-  let activeFallback = visual?.fallbackPosterUrl || '';
+  let activeFallbacks = visual?.fallbackUrls?.length
+    ? visual.fallbackUrls
+    : visual?.fallbackPosterUrl
+      ? [visual.fallbackPosterUrl]
+      : [];
   if (hasBoth) {
     if (state.drawerPosterPref === 'imdb') {
       activeUrl = imdbUrl;
-      activeFallback = '';
+      activeFallbacks = [];
     } else {
       activeUrl = itUrl;
-      activeFallback = visual?.itThumbUrl || '';
+      activeFallbacks = visual?.fallbackUrls?.length
+        ? visual.fallbackUrls
+        : getMymoviesFallbackUrls(itUrl);
     }
   } else if (itUrl) {
     activeUrl = itUrl;
-    activeFallback = visual?.itThumbUrl || '';
+    activeFallbacks = visual?.fallbackUrls?.length
+      ? visual.fallbackUrls
+      : getMymoviesFallbackUrls(itUrl);
   } else if (imdbUrl) {
     activeUrl = imdbUrl;
-    activeFallback = '';
+    activeFallbacks = [];
   }
 
   els.drawerPosterWrap.innerHTML = '';
@@ -1099,7 +1143,9 @@ function applyDrawerVisual(film, visual) {
     img.className = 'drawer-poster-img';
     img.src = activeUrl;
     img.alt = `Locandina ${film.titolo}`;
-    attachPosterFallback(img, activeFallback);
+    attachPosterFallback(img, activeFallbacks, () =>
+      showMonogramInContainer(els.drawerPosterWrap, 'poster-monogram', film.titolo)
+    );
     els.drawerPosterWrap.appendChild(img);
   } else {
     const mono = document.createElement('span');
@@ -1678,14 +1724,27 @@ function renderArchiveView() {
     const thumbBox = document.createElement('div');
     thumbBox.className = 'film-thumb-box';
     thumbBox.dataset.filmThumb = String(filmKey);
-    const thumbSrc = existingVisual?.thumbUrl || (isMm ? f.posterUrl : '');
-    if (thumbSrc) {
+    const thumbCandidates = existingVisual?.thumbUrl
+      ? [
+          existingVisual.thumbUrl,
+          ...(existingVisual.fallbackUrls?.length
+            ? existingVisual.fallbackUrls
+            : existingVisual.fallbackPosterUrl
+              ? [existingVisual.fallbackPosterUrl]
+              : [])
+        ]
+      : isMm && f.posterUrl
+        ? getMymoviesFallbackUrls(f.posterUrl)
+        : [];
+    if (thumbCandidates.length) {
       const img = document.createElement('img');
       img.className = 'film-poster-thumb';
-      img.src = thumbSrc;
+      img.src = thumbCandidates[0];
       img.alt = '';
       img.loading = 'lazy';
-      attachPosterFallback(img, existingVisual?.fallbackPosterUrl);
+      attachPosterFallback(img, thumbCandidates.slice(1), () =>
+        showMonogramInContainer(thumbBox, 'film-thumb-mono', f.titolo)
+      );
       thumbBox.appendChild(img);
     } else {
       const mono = document.createElement('span');

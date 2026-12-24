@@ -1,6 +1,6 @@
 import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.js';
 
-const CACHE_PREFIX = 'bo_posters_v5:';
+const CACHE_PREFIX = 'bo_posters_v6:';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const PROXY_ENDPOINT = '/api/imdb-suggest';
@@ -24,9 +24,25 @@ function normalizeTitleForItalianLookup(raw) {
     .trim();
 }
 
+function buildMymoviesPosterCandidates(rawUrl) {
+  if (!rawUrl) return [];
+  const clean = String(rawUrl).replace(/%2F/gi, '/');
+  const m = clean.match(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/[^/?#]+(\?.*)?$/i);
+  if (!m) return [clean];
+  const base = m[1];
+  const qs = m[2] || '';
+  const ordered = [
+    `${base}/imm.jpg${qs}`,
+    `${base}/locandina.jpg${qs}`,
+    `${base}/mini.jpg${qs}`,
+    `${base}/imm2.jpg${qs}`
+  ];
+  return [...new Set(ordered)];
+}
+
 function toHighResMymoviesPoster(url) {
-  if (!url) return '';
-  return String(url).replace(/\/imm2\.jpg(\?.*)?$/i, '/imm.jpg$1');
+  const candidates = buildMymoviesPosterCandidates(url);
+  return candidates[0] || '';
 }
 
 async function loadItalianPosterIndex() {
@@ -391,8 +407,10 @@ export async function resolveFilmVisual(
   const itHit = lookupItalianPoster(film, itIndex);
 
   if (itHit?.poster) {
-    const itThumbUrl = itHit.poster;
-    const itPosterUrl = toHighResMymoviesPoster(itHit.poster);
+    const itCandidates = buildMymoviesPosterCandidates(itHit.poster);
+    const itPosterUrl = itCandidates[0] || itHit.poster;
+    const itThumbUrl = itCandidates[0] || itHit.poster;
+    const itFallbackUrls = itCandidates.slice(1);
     let imdbPosterUrl = cached?.imdbPosterUrl || '';
     let imdbChecked = Boolean(cached?.imdbChecked);
 
@@ -416,7 +434,8 @@ export async function resolveFilmVisual(
     const result = {
       posterUrl: itPosterUrl,
       thumbUrl: itThumbUrl,
-      fallbackPosterUrl: itThumbUrl,
+      fallbackPosterUrl: itFallbackUrls[0] || '',
+      fallbackUrls: itFallbackUrls,
       itPosterUrl,
       itThumbUrl,
       imdbPosterUrl,
@@ -453,6 +472,7 @@ export async function resolveFilmVisual(
     posterUrl,
     thumbUrl,
     fallbackPosterUrl: '',
+    fallbackUrls: [],
     itPosterUrl: '',
     itThumbUrl: '',
     imdbPosterUrl: posterUrl,
