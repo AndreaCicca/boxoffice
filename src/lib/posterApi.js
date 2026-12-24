@@ -258,7 +258,7 @@ async function fetchSuggestions(query, signal) {
 async function lookupPosterUrl(film, signal) {
   const queries = buildQueryCandidates(film.titolo || '');
   const releaseYear = film.releaseIso ? Number(film.releaseIso.slice(0, 4)) : 2026;
-  const targetYear = releaseYear >= 2024 ? releaseYear : 2026;
+  const targetYear = releaseYear >= 1900 ? releaseYear : 2026;
   const triedSlugs = new Set();
 
   for (const q of queries) {

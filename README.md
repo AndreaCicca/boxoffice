@@ -20,7 +20,7 @@ Dashboard web e generatore CLI di report sul Box Office italiano: dati live **Ci
 
 ## Funzionalità
 
-- **Doppia vista integrata** — **Classifica Live (Top 10)** con preset rapidi e intervalli personalizzati, più **Weekend Top 50** con numero di sale, media per sala, confronto sul weekend precedente e link al PDF originale.
+- **Tripla vista integrata** — **Classifica Live (Top 10)** con preset rapidi e intervalli personalizzati, **Weekend Top 50** con numero di sale, media per sala, confronto sul weekend precedente e link al PDF originale, e **Archivio Storico (1994–oggi)** con ricerca istantanea su tutti i film dal `1994-08-01` (`?view=archive`), filtri per anno/nazionalità, export CSV e link al database SQLite.
 - **Design editoriale & locandine** — Tipografia variabile dinamica, tema chiaro/scuro e sfumature atmosferiche estratte dai poster dei film tramite proxy IMDb.
 - **Cronaca automatica in italiano** — Sintesi esecutiva sullo stato del mercato, distinzione tra `#1` per incassi e `#1` per presenze, miglior media copia, quota cinema italiano (`ITA + COP`) e distributore leader.
 - **Analisi ed export** — Grafici interattivi (Chart.js), schede laterali di dettaglio per singolo titolo ed esportazione in **Markdown**, **CSV** e **PDF**.

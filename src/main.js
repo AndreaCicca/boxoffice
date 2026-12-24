@@ -33,6 +33,11 @@ import {
   fetchTop50Weekend
 } from './lib/top50Api.js';
 import {
+  archiveFilmsToCsv,
+  fetchCinetelArchive,
+  normalizeSearchText
+} from './lib/archiveApi.js';
+import {
   analyzeBoxOffice,
   formatEur,
   formatInt,
@@ -52,7 +57,7 @@ import {
 } from './components/charts.js';
 
 const state = {
-  viewMode: 'top10', // 'top10' | 'top50'
+  viewMode: 'top10', // 'top10' | 'top50' | 'archive'
   from: '',
   to: '',
   latestDate: null,
@@ -67,6 +72,17 @@ const state = {
   top50Gaps: null,
   prevIsNonConsecutive: false,
   activeWeekendId: '',
+  archiveLoaded: false,
+  archiveFilms: [],
+  archiveMeta: null,
+  archiveYears: [],
+  archiveQuery: '',
+  archiveCountry: 'ALL',
+  archiveYear: 'ALL',
+  archiveSort: 'allIncasso:desc',
+  archiveLimit: 100,
+  archiveFiltered: [],
+  archiveHydrateTimer: null,
   analysis: null,
   report: null,
   trendSeries: [],
@@ -77,7 +93,9 @@ const state = {
   countryFilter: 'ALL',
   sortKey: 'pos:asc',
   selectedFilmId: null,
+  selectedArchiveFilm: null,
   drawerHistory: [],
+  drawerController: null,
   visuals: new Map(),
   defaultAtmosphere: ['#d96b43', '#3b82a6', '#d89b3c'],
   visualController: null,
@@ -103,6 +121,29 @@ const els = {
   top50MissingNotice: document.getElementById('top50MissingNotice'),
   top50MissingText: document.getElementById('top50MissingText'),
   top50MissingFallbackBtn: document.getElementById('top50MissingFallbackBtn'),
+  archiveControls: document.getElementById('archiveControls'),
+  archiveSearchInput: document.getElementById('archiveSearchInput'),
+  archiveSearchClearBtn: document.getElementById('archiveSearchClearBtn'),
+  archiveCountryFilterGroup: document.getElementById('archiveCountryFilterGroup'),
+  archiveYearSelect: document.getElementById('archiveYearSelect'),
+  archiveSortSelect: document.getElementById('archiveSortSelect'),
+  archiveContent: document.getElementById('archiveContent'),
+  archiveHeadline: document.getElementById('archiveHeadline'),
+  archiveSubtitle: document.getElementById('archiveSubtitle'),
+  archiveKpiCount: document.getElementById('archiveKpiCount'),
+  archiveKpiCountSub: document.getElementById('archiveKpiCountSub'),
+  archiveKpiIncasso: document.getElementById('archiveKpiIncasso'),
+  archiveKpiIncassoSub: document.getElementById('archiveKpiIncassoSub'),
+  archiveKpiPresenze: document.getElementById('archiveKpiPresenze'),
+  archiveKpiPresenzeSub: document.getElementById('archiveKpiPresenzeSub'),
+  archiveKpiLeader: document.getElementById('archiveKpiLeader'),
+  archiveKpiLeaderSub: document.getElementById('archiveKpiLeaderSub'),
+  archiveExportCsvBtn: document.getElementById('archiveExportCsvBtn'),
+  archiveDownloadSqliteLink: document.getElementById('archiveDownloadSqliteLink'),
+  archiveResetFiltersBtn: document.getElementById('archiveResetFiltersBtn'),
+  archiveTableBody: document.getElementById('archiveTableBody'),
+  archiveLoadMoreWrap: document.getElementById('archiveLoadMoreWrap'),
+  archiveLoadMoreBtn: document.getElementById('archiveLoadMoreBtn'),
   presetBtns: [...document.querySelectorAll('.preset-btn[data-preset]')],
   dateForm: document.getElementById('dateForm'),
   fromDateInput: document.getElementById('fromDateInput'),
@@ -162,6 +203,8 @@ const els = {
   drawerMeta: document.getElementById('drawerMeta'),
   drawerKpis: document.getElementById('drawerKpis'),
   drawerVerdict: document.getElementById('drawerVerdict'),
+  drawerActions: document.getElementById('drawerActions'),
+  drawerChartBox: document.getElementById('drawerChartBox'),
   drawerChartTitle: document.getElementById('drawerChartTitle'),
   drawerFilmCanvas: document.getElementById('drawerFilmChart'),
   toast: document.getElementById('toast')
@@ -223,12 +266,16 @@ function applyTheme(theme, { persist = false } = {}) {
   if (state.analysis) {
     renderCharts();
   }
-  if (state.selectedFilmId !== null && state.analysis) {
-    const film = state.analysis.films.find((f) => f.progFilm === state.selectedFilmId);
+  if (state.selectedFilmId !== null && (state.analysis || state.selectedArchiveFilm)) {
+    const film =
+      state.selectedArchiveFilm ||
+      state.analysis?.films.find((f) => f.progFilm === state.selectedFilmId);
     const palette =
       state.visuals.get(state.selectedFilmId)?.palette ||
       (film ? fallbackPaletteForTitle(film.titolo) : null);
-    renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(palette));
+    if (state.drawerHistory.length) {
+      renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(palette));
+    }
   }
 }
 
@@ -343,30 +390,33 @@ function renderPodiumPosters() {
 }
 
 function updateRowVisual(film, visual) {
-  const thumbBox = els.filmsTableBody.querySelector(`[data-film-thumb="${film.progFilm}"]`);
-  if (thumbBox) {
-    thumbBox.innerHTML = '';
-    if (visual.thumbUrl) {
-      const img = document.createElement('img');
-      img.className = 'film-poster-thumb';
-      img.src = visual.thumbUrl;
-      img.alt = '';
-      img.loading = 'lazy';
-      thumbBox.appendChild(img);
-    } else {
-      const mono = document.createElement('span');
-      mono.className = 'film-thumb-mono';
-      mono.textContent = getMonogram(film.titolo);
-      thumbBox.appendChild(mono);
+  const containers = [els.filmsTableBody, els.archiveTableBody].filter(Boolean);
+  for (const container of containers) {
+    const thumbBox = container.querySelector(`[data-film-thumb="${film.progFilm}"]`);
+    if (thumbBox) {
+      thumbBox.innerHTML = '';
+      if (visual.thumbUrl) {
+        const img = document.createElement('img');
+        img.className = 'film-poster-thumb';
+        img.src = visual.thumbUrl;
+        img.alt = '';
+        img.loading = 'lazy';
+        thumbBox.appendChild(img);
+      } else {
+        const mono = document.createElement('span');
+        mono.className = 'film-thumb-mono';
+        mono.textContent = getMonogram(film.titolo);
+        thumbBox.appendChild(mono);
+      }
     }
-  }
-  const rowEl = els.filmsTableBody.querySelector(`tr[data-film-id="${film.progFilm}"]`);
-  if (rowEl && visual.palette) {
-    if (visual.palette.primary) rowEl.style.setProperty('--row-color', visual.palette.primary);
-    if (visual.palette.secondary) rowEl.style.setProperty('--row-secondary', visual.palette.secondary);
-    if (visual.palette.inkAccent) rowEl.style.setProperty('--row-ink', visual.palette.inkAccent);
-    if (visual.palette.lightAccent || visual.palette.primary) {
-      rowEl.style.setProperty('--row-ink-dark', visual.palette.lightAccent || visual.palette.primary);
+    const rowEl = container.querySelector(`tr[data-film-id="${film.progFilm}"]`);
+    if (rowEl && visual.palette) {
+      if (visual.palette.primary) rowEl.style.setProperty('--row-color', visual.palette.primary);
+      if (visual.palette.secondary) rowEl.style.setProperty('--row-secondary', visual.palette.secondary);
+      if (visual.palette.inkAccent) rowEl.style.setProperty('--row-ink', visual.palette.inkAccent);
+      if (visual.palette.lightAccent || visual.palette.primary) {
+        rowEl.style.setProperty('--row-ink-dark', visual.palette.lightAccent || visual.palette.primary);
+      }
     }
   }
 }
@@ -416,9 +466,19 @@ function syncUrl() {
     if (state.activeWeekendId) url.searchParams.set('weekend', state.activeWeekendId);
     url.searchParams.delete('from');
     url.searchParams.delete('to');
+    url.searchParams.delete('q');
+  } else if (state.viewMode === 'archive') {
+    url.searchParams.set('view', 'archive');
+    url.searchParams.delete('weekend');
+    url.searchParams.delete('from');
+    url.searchParams.delete('to');
+    const q = state.archiveQuery.trim();
+    if (q) url.searchParams.set('q', q);
+    else url.searchParams.delete('q');
   } else {
     url.searchParams.delete('view');
     url.searchParams.delete('weekend');
+    url.searchParams.delete('q');
     if (state.from) url.searchParams.set('from', state.from);
     if (state.to) url.searchParams.set('to', state.to);
   }
@@ -427,8 +487,11 @@ function syncUrl() {
 
 function updateModeUi() {
   const isTop50 = state.viewMode === 'top50';
+  const isArchive = state.viewMode === 'archive';
+  const isTop10 = !isTop50 && !isArchive;
   document.body.classList.toggle('mode-top50', isTop50);
-  if (isTop50) {
+  document.body.classList.toggle('mode-archive', isArchive);
+  if (!isTop10) {
     document.body.classList.remove('mode-long-period');
   }
 
@@ -438,13 +501,22 @@ function updateModeUi() {
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   }
 
-  els.top10Controls.classList.toggle('hidden', isTop50);
+  els.top10Controls.classList.toggle('hidden', !isTop10);
   if (els.dayStripSection) {
-    els.dayStripSection.classList.toggle('hidden', isTop50);
+    els.dayStripSection.classList.toggle('hidden', !isTop10);
   }
   els.top50Controls.classList.toggle('hidden', !isTop50);
   if (!isTop50 && els.top50MissingNotice) {
     els.top50MissingNotice.classList.add('hidden');
+  }
+  if (els.archiveControls) {
+    els.archiveControls.classList.toggle('hidden', !isArchive);
+  }
+  if (els.archiveContent) {
+    els.archiveContent.classList.toggle('hidden', !isArchive);
+  }
+  if (isArchive) {
+    els.dashboardContent.classList.add('hidden');
   }
 
   els.heroPulseLabel.textContent = isTop50 ? 'INCASSO TOP 50' : 'INCASSO TOP 10';
@@ -987,7 +1059,19 @@ function openDrawer(progFilm) {
   const film = state.analysis.films.find((f) => f.progFilm === progFilm);
   if (!film) return;
   const isTop50 = state.analysis.meta.mode === 'top50';
+  if (state.drawerController) {
+    state.drawerController.abort();
+    state.drawerController = null;
+  }
+  state.selectedArchiveFilm = null;
   state.selectedFilmId = progFilm;
+  if (els.drawerActions) {
+    els.drawerActions.innerHTML = '';
+    els.drawerActions.classList.add('hidden');
+  }
+  if (els.drawerChartBox) {
+    els.drawerChartBox.classList.remove('hidden');
+  }
 
   const existingVisual = state.visuals.get(progFilm);
   const initialPalette = applyDrawerVisual(film, existingVisual);
@@ -1092,11 +1176,511 @@ function openDrawer(progFilm) {
 }
 
 function closeDrawer() {
+  if (state.drawerController) {
+    state.drawerController.abort();
+    state.drawerController = null;
+  }
   state.selectedFilmId = null;
+  state.selectedArchiveFilm = null;
   state.drawerHistory = [];
+  if (els.drawerActions) {
+    els.drawerActions.innerHTML = '';
+    els.drawerActions.classList.add('hidden');
+  }
   els.drawerBackdrop.classList.add('hidden');
   els.filmDrawer.classList.add('hidden');
   applyAtmosphere(...state.defaultAtmosphere, { focused: false });
+}
+
+function getFilteredArchiveFilms() {
+  const qNorm = normalizeSearchText(state.archiveQuery);
+  const tokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
+
+  let list = state.archiveFilms.filter((f) => {
+    if (state.archiveCountry === 'ITA' && f.nazione !== 'ITA' && f.nazione !== 'COP') return false;
+    if (state.archiveCountry === 'USA' && f.nazione !== 'USA') return false;
+    if (state.archiveCountry === 'OTHER' && ['ITA', 'COP', 'USA'].includes(f.nazione)) return false;
+    if (state.archiveYear !== 'ALL' && f.releaseYear !== state.archiveYear) return false;
+    if (tokens.length) {
+      return tokens.every((t) => f.searchText.includes(t));
+    }
+    return true;
+  });
+
+  const [key, dir] = state.archiveSort.split(':');
+  const mult = dir === 'asc' ? 1 : -1;
+  list = [...list].sort((a, b) => {
+    if (key === 'titolo') {
+      return a.titolo.localeCompare(b.titolo, 'it') * mult;
+    }
+    if (key === 'releaseIso') {
+      const av = a.releaseIso || '';
+      const bv = b.releaseIso || '';
+      if (!av && !bv) return 0;
+      if (!av) return 1;
+      if (!bv) return -1;
+      return av.localeCompare(bv) * mult;
+    }
+    return ((a[key] ?? 0) - (b[key] ?? 0)) * mult;
+  });
+
+  return list;
+}
+
+function hydrateArchiveVisuals(visibleFilms) {
+  clearTimeout(state.archiveHydrateTimer);
+  state.archiveHydrateTimer = setTimeout(() => {
+    if (state.viewMode !== 'archive' || !visibleFilms.length) return;
+    if (state.visualController) {
+      state.visualController.abort();
+    }
+    const controller = new AbortController();
+    state.visualController = controller;
+    resolveFilmsVisuals(visibleFilms, {
+      concurrency: 3,
+      signal: controller.signal,
+      onUpdate: (film, visual) => {
+        state.visuals.set(film.progFilm, visual);
+        updateRowVisual(film, visual);
+        if (state.selectedFilmId === film.progFilm && state.selectedArchiveFilm) {
+          const p = applyDrawerVisual(film, visual);
+          if (state.drawerHistory.length) {
+            renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
+          }
+        }
+      }
+    });
+  }, 220);
+}
+
+function renderArchiveView() {
+  if (!state.archiveLoaded || !els.archiveTableBody) return;
+
+  const filtered = getFilteredArchiveFilms();
+  state.archiveFiltered = filtered;
+
+  const hasQuery = Boolean(state.archiveQuery.trim());
+  const hasFilters =
+    hasQuery || state.archiveCountry !== 'ALL' || state.archiveYear !== 'ALL';
+
+  if (els.archiveSearchClearBtn) {
+    els.archiveSearchClearBtn.classList.toggle('hidden', !hasQuery);
+  }
+  if (els.archiveResetFiltersBtn) {
+    els.archiveResetFiltersBtn.classList.toggle('hidden', !hasFilters);
+  }
+
+  if (hasQuery) {
+    els.archiveHeadline.textContent = `Risultati per “${state.archiveQuery.trim()}”`;
+  } else if (state.archiveYear !== 'ALL') {
+    els.archiveHeadline.textContent = `Archivio film del ${state.archiveYear}`;
+  } else {
+    els.archiveHeadline.textContent = 'Tutti i film dal 1994';
+  }
+
+  const totalCount = state.archiveFilms.length;
+  const totalIncasso = filtered.reduce((s, f) => s + f.allIncasso, 0);
+  const totalPresenze = filtered.reduce((s, f) => s + f.allPresenze, 0);
+  const leader = filtered.length
+    ? filtered.reduce((best, f) => (f.allIncasso > best.allIncasso ? f : best), filtered[0])
+    : null;
+
+  els.archiveKpiCount.textContent = formatInt(filtered.length);
+  els.archiveKpiCountSub.textContent = `su ${formatInt(totalCount)} in archivio`;
+  els.archiveKpiIncasso.textContent = formatCompactPulseEur(totalIncasso);
+  els.archiveKpiIncassoSub.textContent =
+    filtered.length === totalCount ? 'Totale intero archivio' : 'Somma risultati filtrati';
+  els.archiveKpiPresenze.textContent = formatInt(totalPresenze);
+  els.archiveKpiPresenzeSub.textContent =
+    totalPresenze > 0 ? `Biglietto medio: ${formatEur(totalIncasso / totalPresenze)}` : '—';
+
+  if (leader) {
+    els.archiveKpiLeader.textContent = leader.titolo;
+    els.archiveKpiLeaderSub.textContent = `${formatCompactPulseEur(leader.allIncasso)} • ${leader.releaseYear || 'n.d.'}`;
+  } else {
+    els.archiveKpiLeader.textContent = '—';
+    els.archiveKpiLeaderSub.textContent = 'Nessun risultato';
+  }
+
+  els.archiveTableBody.innerHTML = '';
+
+  if (!filtered.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 9;
+    td.style.textAlign = 'center';
+    td.style.padding = '28px';
+    td.style.color = 'var(--ink-muted)';
+    td.textContent = 'Nessun film trovato nell’archivio con questi filtri.';
+    tr.appendChild(td);
+    els.archiveTableBody.appendChild(tr);
+    els.archiveLoadMoreWrap.classList.add('hidden');
+    return;
+  }
+
+  const visible = filtered.slice(0, state.archiveLimit);
+  const maxIncasso = Math.max(...visible.map((x) => x.allIncasso), 1);
+
+  visible.forEach((f, idx) => {
+    const ratio = Math.max(0, Math.min(1, f.allIncasso / maxIncasso));
+    const dynWght = Math.round(320 + ratio * 440);
+    const dynWghtDark = Math.round(280 + ratio * 400);
+    const dynWdth = Math.round(78 + ratio * 22);
+    const dynOpsz = Math.round(18 + ratio * 62);
+    const dynSize = `${(0.94 + ratio * 0.24).toFixed(3)}rem`;
+
+    const tr = document.createElement('tr');
+    tr.tabIndex = 0;
+    tr.dataset.filmId = String(f.progFilm);
+    const existingVisual = state.visuals.get(f.progFilm);
+    const rowPalette = existingVisual?.palette || fallbackPaletteForTitle(f.titolo);
+    tr.style.setProperty('--row-color', rowPalette.primary);
+    tr.style.setProperty('--row-secondary', rowPalette.secondary);
+    tr.style.setProperty('--row-ink', rowPalette.inkAccent);
+    tr.style.setProperty('--row-ink-dark', rowPalette.lightAccent || rowPalette.primary);
+
+    tr.addEventListener('click', () => openArchiveDrawer(f));
+    tr.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openArchiveDrawer(f);
+      }
+    });
+    const focusRow = () => {
+      const p = state.visuals.get(f.progFilm)?.palette || rowPalette;
+      applyAtmosphere(p.primary, p.secondary, p.primary, { focused: true });
+    };
+    const blurRow = () => {
+      if (state.selectedFilmId === null) {
+        applyAtmosphere(...state.defaultAtmosphere, { focused: false });
+      }
+    };
+    tr.addEventListener('mouseenter', focusRow);
+    tr.addEventListener('focus', focusRow);
+    tr.addEventListener('mouseleave', blurRow);
+    tr.addEventListener('blur', blurRow);
+
+    const tdRank = document.createElement('td');
+    tdRank.className = 'num';
+    tdRank.innerHTML = `<span class="rank-pill ${idx === 0 ? 'rank-1' : ''}">${idx + 1}</span>`;
+
+    const tdFilm = document.createElement('td');
+    const rowWrap = document.createElement('div');
+    rowWrap.className = 'film-row-wrap';
+
+    const thumbBox = document.createElement('div');
+    thumbBox.className = 'film-thumb-box';
+    thumbBox.dataset.filmThumb = String(f.progFilm);
+    if (existingVisual?.thumbUrl) {
+      const img = document.createElement('img');
+      img.className = 'film-poster-thumb';
+      img.src = existingVisual.thumbUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      thumbBox.appendChild(img);
+    } else {
+      const mono = document.createElement('span');
+      mono.className = 'film-thumb-mono';
+      mono.textContent = getMonogram(f.titolo);
+      thumbBox.appendChild(mono);
+    }
+
+    const filmCell = document.createElement('div');
+    filmCell.className = 'film-cell';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'film-title-row';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'film-title';
+    titleSpan.textContent = f.titolo;
+    titleSpan.style.setProperty('--film-wght', String(dynWght));
+    titleSpan.style.setProperty('--film-wght-dark', String(dynWghtDark));
+    titleSpan.style.setProperty('--film-wdth', String(dynWdth));
+    titleSpan.style.setProperty('--film-opsz', String(dynOpsz));
+    titleSpan.style.setProperty('--film-size', dynSize);
+    titleRow.appendChild(titleSpan);
+
+    const distSpan = document.createElement('span');
+    distSpan.className = 'film-dist';
+    distSpan.textContent = `${f.distribuzione} • #${f.progFilm}`;
+
+    filmCell.append(titleRow, distSpan);
+    rowWrap.append(thumbBox, filmCell);
+    tdFilm.appendChild(rowWrap);
+
+    const tdNat = document.createElement('td');
+    tdNat.className = 'center';
+    tdNat.innerHTML = `<span class="country-chip">${f.nazione}</span>`;
+
+    const tdRelease = document.createElement('td');
+    tdRelease.textContent = f.releaseIso ? formatItalianDate(f.releaseIso) : '—';
+
+    const tdPeak = document.createElement('td');
+    tdPeak.className = 'center';
+    tdPeak.innerHTML = f.peakPos
+      ? `<span class="rank-pill ${f.peakPos === 1 ? 'rank-1' : ''}">#${f.peakPos}</span>`
+      : '—';
+
+    const tdDays = document.createElement('td');
+    tdDays.className = 'num';
+    tdDays.textContent = f.daysInTop10 ? formatInt(f.daysInTop10) : '—';
+
+    const tdBest = document.createElement('td');
+    tdBest.className = 'num';
+    tdBest.innerHTML = f.bestDayIncasso
+      ? `<div>${formatEur(f.bestDayIncasso, true)}</div><small style="color:var(--ink-muted)">${f.bestDayDate ? formatItalianDate(f.bestDayDate) : ''}</small>`
+      : '—';
+
+    const tdPres = document.createElement('td');
+    tdPres.className = 'num';
+    tdPres.textContent = formatInt(f.allPresenze);
+
+    const tdInc = document.createElement('td');
+    tdInc.className = 'num';
+    tdInc.innerHTML = `
+      <div class="share-bar-wrap">
+        <strong>${formatEur(f.allIncasso, false)}</strong>
+        <div class="share-bar-track">
+          <div class="share-bar-fill" style="width:${(ratio * 100).toFixed(1)}%"></div>
+        </div>
+      </div>
+    `;
+
+    tr.append(tdRank, tdFilm, tdNat, tdRelease, tdPeak, tdDays, tdBest, tdPres, tdInc);
+    els.archiveTableBody.appendChild(tr);
+  });
+
+  const remaining = filtered.length - visible.length;
+  if (remaining > 0) {
+    const nextBatch = Math.min(100, remaining);
+    els.archiveLoadMoreBtn.textContent = `Mostra altri ${nextBatch} titoli (${formatInt(remaining)} rimanenti)`;
+    els.archiveLoadMoreWrap.classList.remove('hidden');
+  } else {
+    els.archiveLoadMoreWrap.classList.add('hidden');
+  }
+
+  hydrateArchiveVisuals(visible.slice(0, 20));
+}
+
+function openArchiveDrawer(film) {
+  if (state.drawerController) {
+    state.drawerController.abort();
+    state.drawerController = null;
+  }
+  state.selectedFilmId = film.progFilm;
+  state.selectedArchiveFilm = film;
+  state.drawerHistory = [];
+
+  const existingVisual = state.visuals.get(film.progFilm);
+  const initialPalette = applyDrawerVisual(film, existingVisual);
+  if (!existingVisual) {
+    resolveFilmVisual(film)
+      .then((visual) => {
+        state.visuals.set(film.progFilm, visual);
+        updateRowVisual(film, visual);
+        if (state.selectedFilmId === film.progFilm && state.selectedArchiveFilm) {
+          const p = applyDrawerVisual(film, visual);
+          if (state.drawerHistory.length) {
+            renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  els.drawerBadges.innerHTML = `
+    <span class="badge badge-gold">Picco #${film.peakPos || '—'}</span>
+    <span class="badge badge-neutral">${formatInt(film.daysInTop10)} gg in Top 10</span>
+    <span class="country-chip">${film.nazione}</span>
+  `;
+  els.drawerTitle.textContent = film.titolo;
+  els.drawerMeta.textContent = `${film.distribuzione} • Prima programmazione: ${film.releaseIso ? formatItalianDate(film.releaseIso) : 'n.d.'} • ID #${film.progFilm}`;
+
+  const top10Span =
+    film.firstTop10Date && film.lastTop10Date
+      ? film.firstTop10Date === film.lastTop10Date
+        ? formatItalianDate(film.firstTop10Date)
+        : `${formatItalianDate(film.firstTop10Date)} – ${formatItalianDate(film.lastTop10Date)}`
+      : 'n.d.';
+
+  els.drawerKpis.innerHTML = `
+    <div class="drawer-kpi">
+      <span>Incasso totale</span>
+      <strong>${formatEur(film.allIncasso, false)}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Presenze totali</span>
+      <strong>${formatInt(film.allPresenze)}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Biglietto medio</span>
+      <strong>${film.avgTicket > 0 ? formatEur(film.avgTicket) : '—'}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Miglior giorno</span>
+      <strong>${film.bestDayIncasso > 0 ? formatEur(film.bestDayIncasso, true) : '—'}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Periodo in Top 10</span>
+      <strong>${top10Span}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Data ancora / agg.</span>
+      <strong>${film.anchorDate ? formatItalianDate(film.anchorDate) : '—'}</strong>
+    </div>
+  `;
+
+  if (film.daysInTop10 === 1 && film.anchorDate) {
+    els.drawerVerdict.textContent = `Entrato in Top 10 il ${formatItalianDate(film.anchorDate)} (#${film.peakPos}): il totale cumulativo (${formatEur(film.allIncasso, false)}) viene mantenuto aggiornato tramite questa data ancora anche dopo l’uscita dalla classifica. Ultimo controllo: ${film.lastCheckedDate ? formatItalianDate(film.lastCheckedDate) : 'n.d.'}.`;
+  } else {
+    els.drawerVerdict.textContent = `Il film ha raggiunto la posizione #${film.peakPos} restando in Top 10 per ${formatInt(film.daysInTop10)} giorni. Il miglior incasso giornaliero registrato in classifica è ${formatEur(film.bestDayIncasso, false)} (${film.bestDayDate ? formatItalianDate(film.bestDayDate) : 'n.d.'}). Ultimo controllo totale: ${film.lastCheckedDate ? formatItalianDate(film.lastCheckedDate) : 'n.d.'}.`;
+  }
+
+  if (els.drawerActions) {
+    els.drawerActions.innerHTML = '';
+    if (film.anchorDate) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'action-link';
+      btn.textContent = `Apri la classifica live del ${formatItalianDate(film.anchorDate)} →`;
+      btn.addEventListener('click', () => {
+        const targetDate = film.anchorDate;
+        closeDrawer();
+        state.activePreset = '';
+        updateActivePresetButtons();
+        loadPeriod(targetDate, targetDate);
+      });
+      els.drawerActions.appendChild(btn);
+      els.drawerActions.classList.remove('hidden');
+    } else {
+      els.drawerActions.classList.add('hidden');
+    }
+  }
+
+  els.drawerBackdrop.classList.remove('hidden');
+  els.filmDrawer.classList.remove('hidden');
+
+  if (film.daysInTop10 >= 2 && film.firstTop10Date && film.lastTop10Date) {
+    if (els.drawerChartBox) els.drawerChartBox.classList.remove('hidden');
+    const totalSpan = diffDays(film.firstTop10Date, film.lastTop10Date);
+    let winFrom = film.firstTop10Date;
+    let winTo = film.lastTop10Date;
+    if (totalSpan > 13) {
+      const center = film.bestDayDate || film.firstTop10Date;
+      winFrom = addDays(center, -6);
+      winTo = addDays(center, 7);
+      if (winFrom < film.firstTop10Date) {
+        winFrom = film.firstTop10Date;
+        winTo = addDays(winFrom, 13);
+      }
+      if (winTo > film.lastTop10Date) {
+        winTo = film.lastTop10Date;
+        winFrom = addDays(winTo, -13);
+      }
+    }
+
+    els.drawerChartTitle.textContent = `Corsa in Top 10 (${formatItalianRange(winFrom, winTo)})`;
+    const drawerCtrl = new AbortController();
+    state.drawerController = drawerCtrl;
+
+    const dates = enumerateDates(winFrom, winTo);
+    fetchDailySeries(dates, { signal: drawerCtrl.signal, concurrency: 4 })
+      .then((series) => {
+        if (drawerCtrl.signal.aborted || state.selectedFilmId !== film.progFilm) return;
+        const history = series.map((point) => {
+          const match = point.items.find(
+            (d) => d.progFilm === film.progFilm || d.titolo === film.titolo
+          );
+          return {
+            date: point.date,
+            label: formatItalianDayShort(point.date),
+            incasso: match ? match.incasso : 0,
+            presenze: match ? match.presenze : 0,
+            pos: match ? match.pos : null
+          };
+        });
+        state.drawerHistory = history;
+        const pal = state.visuals.get(film.progFilm)?.palette || initialPalette;
+        renderDrawerFilmChart(els.drawerFilmCanvas, history, getPaletteInk(pal));
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        if (els.drawerChartBox) els.drawerChartBox.classList.add('hidden');
+      });
+  } else if (els.drawerChartBox) {
+    els.drawerChartBox.classList.add('hidden');
+  }
+}
+
+async function loadArchiveView({ focusSearch = false } = {}) {
+  if (state.controller) {
+    state.controller.abort();
+  }
+  const controller = new AbortController();
+  state.controller = controller;
+  const { signal } = controller;
+
+  closeDrawer();
+  state.viewMode = 'archive';
+  updateModeUi();
+  hideBanner();
+  syncUrl();
+
+  if (!state.archiveLoaded) {
+    setLoading(true);
+    try {
+      const { films, meta, years } = await fetchCinetelArchive({ signal });
+      if (signal.aborted) return;
+
+      state.archiveFilms = films;
+      state.archiveMeta = meta;
+      state.archiveYears = years;
+      state.archiveLoaded = true;
+
+      if (els.archiveYearSelect) {
+        els.archiveYearSelect.innerHTML = '<option value="ALL">Tutti gli anni</option>';
+        for (const y of years) {
+          const opt = document.createElement('option');
+          opt.value = y;
+          opt.textContent = y;
+          els.archiveYearSelect.appendChild(opt);
+        }
+        els.archiveYearSelect.value = state.archiveYear;
+      }
+
+      if (els.archiveDownloadSqliteLink && meta?.releaseAssetUrl) {
+        els.archiveDownloadSqliteLink.href = meta.releaseAssetUrl;
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      showBanner({
+        message: `Impossibile caricare l'archivio storico: ${err.message}`,
+        isError: true,
+        actionLabel: 'Riprova',
+        onAction: () => loadArchiveView({ focusSearch })
+      });
+      setLoading(false);
+      return;
+    } finally {
+      if (!signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }
+
+  const m = state.archiveMeta;
+  if (m?.oldestSyncedDate && m?.latestSyncedDate) {
+    els.periodMetaText.textContent = `${formatInt(state.archiveFilms.length)} film • ${formatItalianDate(m.oldestSyncedDate)} – ${formatItalianDate(m.latestSyncedDate)} • Storico completo`;
+  } else {
+    els.periodMetaText.textContent = `${formatInt(state.archiveFilms.length)} film in archivio`;
+  }
+
+  renderArchiveView();
+
+  if (focusSearch && els.archiveSearchInput) {
+    setTimeout(() => els.archiveSearchInput.focus(), 40);
+  }
 }
 
 function showBanner({ message, isError = false, actionLabel, onAction }) {
@@ -1680,6 +2264,8 @@ function bindEvents() {
       const targetView = btn.dataset.view;
       if (targetView === 'top50') {
         loadTop50Weekend(state.activeWeekendId || state.top50Index[0]?.id);
+      } else if (targetView === 'archive') {
+        loadArchiveView({ focusSearch: true });
       } else {
         const range =
           state.from && state.to
@@ -1687,6 +2273,94 @@ function bindEvents() {
             : computePresetRange(state.activePreset || 'last-7', state.latestDate || getMaxAvailableBoxOfficeDate());
         loadPeriod(range.from, range.to, range);
       }
+    });
+  }
+
+  if (els.archiveSearchInput) {
+    els.archiveSearchInput.addEventListener('input', (e) => {
+      state.archiveQuery = e.target.value;
+      state.archiveLimit = 100;
+      syncUrl();
+      renderArchiveView();
+    });
+  }
+
+  if (els.archiveSearchClearBtn) {
+    els.archiveSearchClearBtn.addEventListener('click', () => {
+      state.archiveQuery = '';
+      state.archiveLimit = 100;
+      if (els.archiveSearchInput) {
+        els.archiveSearchInput.value = '';
+        els.archiveSearchInput.focus();
+      }
+      syncUrl();
+      renderArchiveView();
+    });
+  }
+
+  if (els.archiveCountryFilterGroup) {
+    els.archiveCountryFilterGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.archiveCountry = btn.dataset.country;
+      state.archiveLimit = 100;
+      for (const b of els.archiveCountryFilterGroup.querySelectorAll('.seg-btn')) {
+        b.classList.toggle('active', b === btn);
+      }
+      renderArchiveView();
+    });
+  }
+
+  if (els.archiveYearSelect) {
+    els.archiveYearSelect.addEventListener('change', (e) => {
+      state.archiveYear = e.target.value;
+      state.archiveLimit = 100;
+      renderArchiveView();
+    });
+  }
+
+  if (els.archiveSortSelect) {
+    els.archiveSortSelect.addEventListener('change', (e) => {
+      state.archiveSort = e.target.value;
+      state.archiveLimit = 100;
+      renderArchiveView();
+    });
+  }
+
+  if (els.archiveResetFiltersBtn) {
+    els.archiveResetFiltersBtn.addEventListener('click', () => {
+      state.archiveQuery = '';
+      state.archiveCountry = 'ALL';
+      state.archiveYear = 'ALL';
+      state.archiveSort = 'allIncasso:desc';
+      state.archiveLimit = 100;
+      if (els.archiveSearchInput) els.archiveSearchInput.value = '';
+      if (els.archiveYearSelect) els.archiveYearSelect.value = 'ALL';
+      if (els.archiveSortSelect) els.archiveSortSelect.value = 'allIncasso:desc';
+      if (els.archiveCountryFilterGroup) {
+        for (const b of els.archiveCountryFilterGroup.querySelectorAll('.seg-btn')) {
+          b.classList.toggle('active', b.dataset.country === 'ALL');
+        }
+      }
+      syncUrl();
+      renderArchiveView();
+    });
+  }
+
+  if (els.archiveExportCsvBtn) {
+    els.archiveExportCsvBtn.addEventListener('click', () => {
+      if (!state.archiveFiltered.length) return;
+      const csv = archiveFilmsToCsv(state.archiveFiltered);
+      const suffix = state.archiveYear !== 'ALL' ? `-${state.archiveYear}` : '-1994-oggi';
+      downloadTextFile(`boxoffice-archivio${suffix}.csv`, csv, 'text/csv;charset=utf-8');
+      showToast(`Esportati ${formatInt(state.archiveFiltered.length)} film in CSV`);
+    });
+  }
+
+  if (els.archiveLoadMoreBtn) {
+    els.archiveLoadMoreBtn.addEventListener('click', () => {
+      state.archiveLimit += 100;
+      renderArchiveView();
     });
   }
 
@@ -1828,6 +2502,7 @@ async function init() {
 
   const params = new URLSearchParams(window.location.search);
   const urlView = params.get('view');
+  const urlQuery = params.get('q') || '';
   const urlWeekend = params.get('weekend');
   const urlFrom = params.get('from');
   const urlTo = params.get('to');
@@ -1871,6 +2546,15 @@ async function init() {
   initDayStripRange();
   renderDayStrip({ scrollToActive: true, scrollBehavior: 'auto' });
   scheduleDailyReleaseRefresh(now);
+
+  if (urlView === 'archive') {
+    state.archiveQuery = urlQuery;
+    if (els.archiveSearchInput) {
+      els.archiveSearchInput.value = urlQuery;
+    }
+    await loadArchiveView();
+    return;
+  }
 
   if (urlView === 'top50' && state.top50Index.length) {
     await loadTop50Weekend(state.activeWeekendId);

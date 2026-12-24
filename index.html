@@ -67,6 +67,9 @@
               <button type="button" class="mode-btn" data-view="top50" role="tab" aria-selected="false">
                 Weekend Top 50 · Cinecittà News
               </button>
+              <button type="button" class="mode-btn" data-view="archive" role="tab" aria-selected="false">
+                Archivio Storico (1994–oggi)
+              </button>
             </div>
 
             <div class="live-status" id="liveStatus">
@@ -165,6 +168,53 @@
           <button type="button" class="action-link" id="top50MissingFallbackBtn">
             Apri Top 10 live di quel weekend →
           </button>
+        </div>
+
+        <!-- Historical Archive Controls (1994–today) -->
+        <div class="controls-strip archive-bar hidden no-print" id="archiveControls">
+          <div class="archive-search-wrap">
+            <input
+              type="search"
+              id="archiveSearchInput"
+              class="search-input archive-search-input"
+              placeholder="Cerca tra tutti i film dal 1994 (es. Madoka, Gladiatore, 01 Distribution)..."
+              aria-label="Cerca film nell'archivio storico"
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              id="archiveSearchClearBtn"
+              class="archive-search-clear hidden"
+              aria-label="Cancella ricerca"
+              title="Cancella ricerca"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="archive-filters-row">
+            <div class="tab-group" id="archiveCountryFilterGroup" role="group" aria-label="Filtro nazionalità archivio">
+              <button type="button" class="seg-btn active" data-country="ALL">Tutti</button>
+              <button type="button" class="seg-btn" data-country="ITA">ITA / COP</button>
+              <button type="button" class="seg-btn" data-country="USA">USA</button>
+              <button type="button" class="seg-btn" data-country="OTHER">Altri</button>
+            </div>
+
+            <select id="archiveYearSelect" class="sort-select" aria-label="Filtra per anno">
+              <option value="ALL">Tutti gli anni</option>
+            </select>
+
+            <select id="archiveSortSelect" class="sort-select" aria-label="Ordina archivio">
+              <option value="allIncasso:desc">Incasso totale</option>
+              <option value="allPresenze:desc">Presenze totali</option>
+              <option value="bestDayIncasso:desc">Miglior giorno</option>
+              <option value="daysInTop10:desc">Giorni in Top 10</option>
+              <option value="releaseIso:desc">Più recenti</option>
+              <option value="releaseIso:asc">Più vecchi</option>
+              <option value="avgTicket:desc">Biglietto medio</option>
+              <option value="titolo:asc">Titolo A–Z</option>
+            </select>
+          </div>
         </div>
 
         <div class="masthead-meta">
@@ -387,10 +437,83 @@
         </section>
       </main>
 
+      <!-- Historical Archive View (1994–today) -->
+      <section id="archiveContent" class="archive-content hidden" aria-label="Archivio storico film">
+        <div class="archive-header">
+          <div class="chapter-eyebrow">
+            <span class="chapter-index mono">ARCHIVIO STORICO • 1994–OGGI</span>
+          </div>
+          <h2 id="archiveHeadline" class="archive-headline">Tutti i film dal 1994</h2>
+          <p id="archiveSubtitle" class="archive-subtitle">
+            Incassi cumulativi aggiornati anche per i titoli usciti dalla Top 10 giornaliera.
+          </p>
+        </div>
+
+        <div class="kpi-ribbon archive-kpi-ribbon" aria-label="Statistiche archivio filtrato">
+          <article class="kpi-cell">
+            <span class="kpi-label">Titoli trovati</span>
+            <strong class="kpi-value" id="archiveKpiCount">—</strong>
+            <span class="kpi-sub" id="archiveKpiCountSub">—</span>
+          </article>
+          <article class="kpi-cell">
+            <span class="kpi-label">Incasso cumulato</span>
+            <strong class="kpi-value" id="archiveKpiIncasso">—</strong>
+            <span class="kpi-sub" id="archiveKpiIncassoSub">Somma risultati filtrati</span>
+          </article>
+          <article class="kpi-cell">
+            <span class="kpi-label">Presenze cumulate</span>
+            <strong class="kpi-value" id="archiveKpiPresenze">—</strong>
+            <span class="kpi-sub" id="archiveKpiPresenzeSub">Biglietti totali stimati</span>
+          </article>
+          <article class="kpi-cell">
+            <span class="kpi-label">Record del filtro</span>
+            <strong class="kpi-value kpi-leader-name" id="archiveKpiLeader">—</strong>
+            <span class="kpi-sub" id="archiveKpiLeaderSub">—</span>
+          </article>
+        </div>
+
+        <div class="editorial-actions archive-actions no-print">
+          <button type="button" class="action-link" id="archiveExportCsvBtn">Esporta risultati CSV</button>
+          <a
+            id="archiveDownloadSqliteLink"
+            class="action-link"
+            href="https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Scarica database SQLite ↗
+          </a>
+          <button type="button" class="action-link hidden" id="archiveResetFiltersBtn">Reimposta filtri</button>
+        </div>
+
+        <div class="table-scroll">
+          <table class="bo-table archive-table">
+            <thead>
+              <tr>
+                <th class="num">#</th>
+                <th>Film &amp; Distribuzione</th>
+                <th class="center">Naz.</th>
+                <th>Uscita</th>
+                <th class="center">Picco</th>
+                <th class="num">Gg Top 10</th>
+                <th class="num">Miglior giorno</th>
+                <th class="num">Presenze totali</th>
+                <th class="num">Incasso totale</th>
+              </tr>
+            </thead>
+            <tbody id="archiveTableBody"></tbody>
+          </table>
+        </div>
+
+        <div id="archiveLoadMoreWrap" class="archive-load-more hidden no-print">
+          <button type="button" class="btn-ink" id="archiveLoadMoreBtn">Mostra altri 100 titoli</button>
+        </div>
+      </section>
+
       <!-- Minimal Colophon Footer (no Cinetel, no endpoint URL) -->
       <footer class="colophon">
         <p class="colophon-note">
-          Box Office Italia • Classifica ordinata per presenze • Archivio Top 50 weekend da Cinecittà News.
+          Box Office Italia • Classifica ordinata per presenze • Archivio storico dal 1994 e Top 50 weekend da Cinecittà News.
         </p>
       </footer>
     </div>
@@ -423,8 +546,9 @@
       <div class="drawer-body">
         <div class="drawer-kpis" id="drawerKpis"></div>
         <div class="drawer-verdict" id="drawerVerdict"></div>
+        <div class="drawer-actions hidden no-print" id="drawerActions"></div>
 
-        <div class="drawer-chart-box">
+        <div class="drawer-chart-box" id="drawerChartBox">
           <h3 id="drawerChartTitle">Andamento giornaliero nel periodo</h3>
           <div class="chart-wrap chart-wrap-drawer">
             <canvas id="drawerFilmChart"></canvas>
