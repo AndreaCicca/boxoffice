@@ -1,6 +1,6 @@
 import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.js';
 
-const CACHE_PREFIX = 'bo_posters_v6:';
+const CACHE_PREFIX = 'bo_posters_v7:';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const PROXY_ENDPOINT = '/api/imdb-suggest';
@@ -24,25 +24,37 @@ function normalizeTitleForItalianLookup(raw) {
     .trim();
 }
 
-function buildMymoviesPosterCandidates(rawUrl) {
+export function buildMymoviesPosterCandidates(rawUrl, { preferThumb = false } = {}) {
   if (!rawUrl) return [];
   const clean = String(rawUrl).replace(/%2F/gi, '/');
   const m = clean.match(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/[^/?#]+(\?.*)?$/i);
   if (!m) return [clean];
   const base = m[1];
   const qs = m[2] || '';
-  const ordered = [
-    `${base}/imm.jpg${qs}`,
-    `${base}/locandina.jpg${qs}`,
-    `${base}/mini.jpg${qs}`,
-    `${base}/imm2.jpg${qs}`
-  ];
+  const ordered = preferThumb
+    ? [`${base}/mini.jpg${qs}`, `${base}/imm.jpg${qs}`, `${base}/locandina.jpg${qs}`, `${base}/imm2.jpg${qs}`]
+    : [`${base}/imm.jpg${qs}`, `${base}/locandina.jpg${qs}`, `${base}/mini.jpg${qs}`, `${base}/imm2.jpg${qs}`];
   return [...new Set(ordered)];
 }
 
-function toHighResMymoviesPoster(url) {
-  const candidates = buildMymoviesPosterCandidates(url);
-  return candidates[0] || '';
+export function preloadItalianPosterIndex() {
+  return loadItalianPosterIndex();
+}
+
+/**
+ * Synchronously return Italian poster candidates (if index is already loaded or film carries posterUrl).
+ * @param {object} film
+ * @returns {{ posterUrls: string[], thumbUrls: string[], mymoviesUrl: string, regia: string } | null}
+ */
+export function getItalianPosterCandidatesSync(film) {
+  const itHit = lookupItalianPoster(film, italianIndexCache);
+  if (!itHit?.poster) return null;
+  return {
+    posterUrls: buildMymoviesPosterCandidates(itHit.poster, { preferThumb: false }),
+    thumbUrls: buildMymoviesPosterCandidates(itHit.poster, { preferThumb: true }),
+    mymoviesUrl: itHit.url || '',
+    regia: itHit.regia || film.regia || ''
+  };
 }
 
 async function loadItalianPosterIndex() {
@@ -386,12 +398,13 @@ async function lookupPosterUrl(film, signal) {
 /**
  * Resolve poster URLs and extracted color palette for a single film.
  * Prefers official Italian MYmovies posters when available, and optionally resolves IMDb poster too.
+ * Never runs canvas CORS palette extraction on pad.mymovies.it (CloudFront caches without ACAO).
  * @param {object} film
- * @param {{ signal?: AbortSignal, includeImdbIfItalian?: boolean }} options
+ * @param {{ signal?: AbortSignal, includeImdbIfItalian?: boolean, skipPalette?: boolean }} options
  */
 export async function resolveFilmVisual(
   film,
-  { signal, includeImdbIfItalian = false } = {}
+  { signal, includeImdbIfItalian = false, skipPalette = false } = {}
 ) {
   const key = normalizeKey(film);
   const cached = readCache(key);
@@ -407,10 +420,10 @@ export async function resolveFilmVisual(
   const itHit = lookupItalianPoster(film, itIndex);
 
   if (itHit?.poster) {
-    const itCandidates = buildMymoviesPosterCandidates(itHit.poster);
-    const itPosterUrl = itCandidates[0] || itHit.poster;
-    const itThumbUrl = itCandidates[0] || itHit.poster;
-    const itFallbackUrls = itCandidates.slice(1);
+    const posterCandidates = buildMymoviesPosterCandidates(itHit.poster, { preferThumb: false });
+    const thumbCandidates = buildMymoviesPosterCandidates(itHit.poster, { preferThumb: true });
+    const itPosterUrl = posterCandidates[0] || itHit.poster;
+    const itThumbUrl = thumbCandidates[0] || itHit.poster;
     let imdbPosterUrl = cached?.imdbPosterUrl || '';
     let imdbChecked = Boolean(cached?.imdbChecked);
 
@@ -428,14 +441,14 @@ export async function resolveFilmVisual(
       throw new DOMException('Aborted', 'AbortError');
     }
 
-    const palette =
-      cached?.palette || (await extractPaletteFromImage(itThumbUrl, film.titolo));
+    const palette = cached?.palette || fallbackPaletteForTitle(film.titolo);
 
     const result = {
       posterUrl: itPosterUrl,
       thumbUrl: itThumbUrl,
-      fallbackPosterUrl: itFallbackUrls[0] || '',
-      fallbackUrls: itFallbackUrls,
+      fallbackPosterUrl: posterCandidates[1] || '',
+      fallbackUrls: posterCandidates.slice(1),
+      thumbFallbackUrls: thumbCandidates.slice(1),
       itPosterUrl,
       itThumbUrl,
       imdbPosterUrl,
@@ -464,15 +477,17 @@ export async function resolveFilmVisual(
   const thumbUrl = rawImageUrl ? rewriteAmazonImageUrl(rawImageUrl, 140) : '';
   const sampleUrl = rawImageUrl ? rewriteAmazonImageUrl(rawImageUrl, 100) : '';
 
-  const palette = sampleUrl
-    ? await extractPaletteFromImage(sampleUrl, film.titolo)
-    : fallbackPaletteForTitle(film.titolo);
+  const palette =
+    sampleUrl && !skipPalette
+      ? await extractPaletteFromImage(sampleUrl, film.titolo)
+      : fallbackPaletteForTitle(film.titolo);
 
   const result = {
     posterUrl,
     thumbUrl,
     fallbackPosterUrl: '',
     fallbackUrls: [],
+    thumbFallbackUrls: [],
     itPosterUrl: '',
     itThumbUrl: '',
     imdbPosterUrl: posterUrl,
@@ -492,7 +507,7 @@ export async function resolveFilmVisual(
  */
 export async function resolveFilmsVisuals(
   films,
-  { concurrency = 3, onUpdate, signal } = {}
+  { concurrency = 6, onUpdate, signal, paletteLimit = 3 } = {}
 ) {
   if (!films.length) return;
   let cursor = 0;
@@ -504,14 +519,17 @@ export async function resolveFilmsVisuals(
       cursor += 1;
       const film = films[idx];
       try {
-        const visual = await resolveFilmVisual(film, { signal });
+        const visual = await resolveFilmVisual(film, {
+          signal,
+          skipPalette: idx >= paletteLimit
+        });
         if (signal?.aborted) return;
         onUpdate?.(film, visual, idx);
       } catch (err) {
         if (err.name === 'AbortError') return;
         onUpdate?.(
           film,
-          { posterUrl: '', thumbUrl: '', palette: fallbackPaletteForTitle(film.titolo) },
+          { posterUrl: '', thumbUrl: '', fallbackUrls: [], thumbFallbackUrls: [], palette: fallbackPaletteForTitle(film.titolo) },
           idx
         );
       }

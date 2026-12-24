@@ -50,7 +50,12 @@ import {
   formatSignedPct
 } from './lib/analytics.js';
 import { filmsToCsv, generateReport, reportToMarkdown } from './lib/reportGenerator.js';
-import { resolveFilmsVisuals, resolveFilmVisual } from './lib/posterApi.js';
+import {
+  getItalianPosterCandidatesSync,
+  preloadItalianPosterIndex,
+  resolveFilmsVisuals,
+  resolveFilmVisual
+} from './lib/posterApi.js';
 import { fallbackPaletteForTitle } from './lib/colorExtractor.js';
 import {
   renderCountriesChart,
@@ -95,6 +100,7 @@ const state = {
   archiveLimit: 100,
   archiveFiltered: [],
   archiveHydrateTimer: null,
+  archivePosterObserver: null,
   analysis: null,
   report: null,
   trendSeries: [],
@@ -321,14 +327,20 @@ function updateDefaultAtmosphereFromTop3() {
   }
 }
 
-function getMymoviesFallbackUrls(rawUrl) {
+function getMymoviesFallbackUrls(rawUrl, preferThumb = false) {
   if (!rawUrl) return [];
   const clean = String(rawUrl).replace(/%2F/gi, '/');
   const m = clean.match(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/[^/?#]+(\?.*)?$/i);
   if (!m) return [clean];
   const base = m[1];
   const qs = m[2] || '';
-  return [...new Set([`${base}/imm.jpg${qs}`, `${base}/locandina.jpg${qs}`, `${base}/mini.jpg${qs}`, `${base}/imm2.jpg${qs}`])];
+  return [
+    ...new Set(
+      preferThumb
+        ? [`${base}/mini.jpg${qs}`, `${base}/imm.jpg${qs}`, `${base}/locandina.jpg${qs}`, `${base}/imm2.jpg${qs}`]
+        : [`${base}/imm.jpg${qs}`, `${base}/locandina.jpg${qs}`, `${base}/mini.jpg${qs}`, `${base}/imm2.jpg${qs}`]
+    )
+  ];
 }
 
 function attachPosterFallback(img, fallbacks, onExhausted) {
@@ -465,9 +477,14 @@ function updateRowVisual(film, visual) {
         img.src = visual.thumbUrl;
         img.alt = '';
         img.loading = 'lazy';
+        img.decoding = 'async';
         attachPosterFallback(
           img,
-          visual.fallbackUrls?.length ? visual.fallbackUrls : visual.fallbackPosterUrl,
+          visual.thumbFallbackUrls?.length
+            ? visual.thumbFallbackUrls
+            : visual.fallbackUrls?.length
+              ? visual.fallbackUrls
+              : visual.fallbackPosterUrl,
           () => showMonogramInContainer(thumbBox, 'film-thumb-mono', film.titolo)
         );
         thumbBox.appendChild(img);
@@ -499,7 +516,8 @@ function hydrateVisuals(films) {
   const targets = films.slice(0, 20);
 
   resolveFilmsVisuals(targets, {
-    concurrency: 3,
+    concurrency: 6,
+    paletteLimit: 3,
     signal: controller.signal,
     onUpdate: (film, visual) => {
       state.visuals.set(film.progFilm, visual);
@@ -600,6 +618,8 @@ function updateModeUi() {
   }
   if (isArchive) {
     els.dashboardContent.classList.add('hidden');
+  } else {
+    disconnectArchivePosterObserver();
   }
 
   els.heroPulseLabel.textContent = isTop50 ? 'INCASSO TOP 50' : 'INCASSO TOP 10';
@@ -968,16 +988,27 @@ function renderTable() {
     const thumbBox = document.createElement('div');
     thumbBox.className = 'film-thumb-box';
     thumbBox.dataset.filmThumb = String(f.progFilm);
-    if (existingVisual?.thumbUrl) {
+    const rowThumbCandidates = existingVisual?.thumbUrl
+      ? [
+          existingVisual.thumbUrl,
+          ...(existingVisual.thumbFallbackUrls?.length
+            ? existingVisual.thumbFallbackUrls
+            : existingVisual.fallbackUrls?.length
+              ? existingVisual.fallbackUrls
+              : existingVisual.fallbackPosterUrl
+                ? [existingVisual.fallbackPosterUrl]
+                : [])
+        ]
+      : getItalianPosterCandidatesSync(f)?.thumbUrls || [];
+    if (rowThumbCandidates.length) {
       const img = document.createElement('img');
       img.className = 'film-poster-thumb';
-      img.src = existingVisual.thumbUrl;
+      img.src = rowThumbCandidates[0];
       img.alt = '';
       img.loading = 'lazy';
-      attachPosterFallback(
-        img,
-        existingVisual.fallbackUrls?.length ? existingVisual.fallbackUrls : existingVisual.fallbackPosterUrl,
-        () => showMonogramInContainer(thumbBox, 'film-thumb-mono', f.titolo)
+      img.decoding = 'async';
+      attachPosterFallback(img, rowThumbCandidates.slice(1), () =>
+        showMonogramInContainer(thumbBox, 'film-thumb-mono', f.titolo)
       );
       thumbBox.appendChild(img);
     } else {
@@ -1552,31 +1583,81 @@ function getFilteredArchiveFilms() {
   return list;
 }
 
-function hydrateArchiveVisuals(visibleFilms) {
+function disconnectArchivePosterObserver() {
+  if (state.archivePosterObserver) {
+    state.archivePosterObserver.disconnect();
+    state.archivePosterObserver = null;
+  }
+}
+
+function hydrateArchiveRowsOnScroll(pendingByKey) {
+  disconnectArchivePosterObserver();
   clearTimeout(state.archiveHydrateTimer);
-  state.archiveHydrateTimer = setTimeout(() => {
-    if (state.viewMode !== 'archive' || !visibleFilms.length) return;
-    if (state.visualController) {
-      state.visualController.abort();
-    }
-    const controller = new AbortController();
-    state.visualController = controller;
-    resolveFilmsVisuals(visibleFilms, {
-      concurrency: 3,
-      signal: controller.signal,
-      onUpdate: (film, visual) => {
-        const key = getFilmKeyForVisual(film);
-        state.visuals.set(key, visual);
-        updateRowVisual(film, visual);
-        if (state.selectedFilmId === key && state.selectedArchiveFilm) {
-          const p = applyDrawerVisual(film, visual);
-          if (state.drawerHistory.length) {
-            renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
+  if (!pendingByKey.size || !els.archiveTableBody) return;
+
+  if (state.visualController) {
+    state.visualController.abort();
+  }
+  const controller = new AbortController();
+  state.visualController = controller;
+
+  const queue = [];
+  let activeWorkers = 0;
+  const maxWorkers = 6;
+
+  const pump = () => {
+    while (activeWorkers < maxWorkers && queue.length > 0 && !controller.signal.aborted) {
+      const film = queue.shift();
+      activeWorkers += 1;
+      resolveFilmVisual(film, { signal: controller.signal, skipPalette: true })
+        .then((visual) => {
+          if (controller.signal.aborted) return;
+          const key = getFilmKeyForVisual(film);
+          state.visuals.set(key, visual);
+          updateRowVisual(film, visual);
+          if (state.selectedFilmId === key && state.selectedArchiveFilm) {
+            const p = applyDrawerVisual(film, visual);
+            if (state.drawerHistory.length) {
+              renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
+            }
           }
+        })
+        .catch(() => {})
+        .finally(() => {
+          activeWorkers -= 1;
+          pump();
+        });
+    }
+  };
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const key = entry.target.dataset.filmId;
+          observer.unobserve(entry.target);
+          const film = pendingByKey.get(key);
+          if (!film) continue;
+          pendingByKey.delete(key);
+          queue.push(film);
         }
-      }
-    });
-  }, 220);
+        pump();
+      },
+      { rootMargin: '500px 0px' }
+    );
+    state.archivePosterObserver = observer;
+
+    for (const key of pendingByKey.keys()) {
+      const row = els.archiveTableBody.querySelector(`tr[data-film-id="${CSS.escape(key)}"]`);
+      if (row) observer.observe(row);
+    }
+  } else {
+    for (const film of [...pendingByKey.values()].slice(0, 30)) {
+      queue.push(film);
+    }
+    pump();
+  }
 }
 
 function renderArchiveView() {
@@ -1671,6 +1752,7 @@ function renderArchiveView() {
 
   const visible = filtered.slice(0, state.archiveLimit);
   const maxIncasso = Math.max(...visible.map((x) => x.allIncasso), 1);
+  const pendingPosterLookups = new Map();
 
   visible.forEach((f, idx) => {
     const filmKey = getFilmKeyForVisual(f);
@@ -1724,24 +1806,26 @@ function renderArchiveView() {
     const thumbBox = document.createElement('div');
     thumbBox.className = 'film-thumb-box';
     thumbBox.dataset.filmThumb = String(filmKey);
+    const itSync = existingVisual?.thumbUrl ? null : getItalianPosterCandidatesSync(f);
     const thumbCandidates = existingVisual?.thumbUrl
       ? [
           existingVisual.thumbUrl,
-          ...(existingVisual.fallbackUrls?.length
-            ? existingVisual.fallbackUrls
-            : existingVisual.fallbackPosterUrl
-              ? [existingVisual.fallbackPosterUrl]
-              : [])
+          ...(existingVisual.thumbFallbackUrls?.length
+            ? existingVisual.thumbFallbackUrls
+            : existingVisual.fallbackUrls?.length
+              ? existingVisual.fallbackUrls
+              : existingVisual.fallbackPosterUrl
+                ? [existingVisual.fallbackPosterUrl]
+                : [])
         ]
-      : isMm && f.posterUrl
-        ? getMymoviesFallbackUrls(f.posterUrl)
-        : [];
+      : itSync?.thumbUrls || (isMm && f.posterUrl ? getMymoviesFallbackUrls(f.posterUrl, true) : []);
     if (thumbCandidates.length) {
       const img = document.createElement('img');
       img.className = 'film-poster-thumb';
       img.src = thumbCandidates[0];
       img.alt = '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       attachPosterFallback(img, thumbCandidates.slice(1), () =>
         showMonogramInContainer(thumbBox, 'film-thumb-mono', f.titolo)
       );
@@ -1751,6 +1835,9 @@ function renderArchiveView() {
       mono.className = 'film-thumb-mono';
       mono.textContent = getMonogram(f.titolo);
       thumbBox.appendChild(mono);
+      if (!existingVisual && !isMm) {
+        pendingPosterLookups.set(String(filmKey), f);
+      }
     }
 
     const filmCell = document.createElement('div');
@@ -1858,7 +1945,7 @@ function renderArchiveView() {
     els.archiveLoadMoreWrap.classList.add('hidden');
   }
 
-  hydrateArchiveVisuals(visible.slice(0, 20));
+  hydrateArchiveRowsOnScroll(pendingPosterLookups);
 }
 
 function openMymoviesDrawer(film) {
@@ -2126,7 +2213,10 @@ async function loadArchiveView({ focusSearch = false } = {}) {
     setLoading(true);
     try {
       if (isMm) {
-        const { films, meta, years, categories } = await fetchMymoviesArchive({ signal });
+        const [{ films, meta, years, categories }] = await Promise.all([
+          fetchMymoviesArchive({ signal }),
+          preloadItalianPosterIndex()
+        ]);
         if (signal.aborted) return;
         state.mymoviesFilms = films;
         state.mymoviesMeta = meta;
@@ -2134,7 +2224,10 @@ async function loadArchiveView({ focusSearch = false } = {}) {
         state.mymoviesCategories = categories || [];
         state.mymoviesLoaded = true;
       } else {
-        const { films, meta, years, categories } = await fetchCinetelArchive({ signal });
+        const [{ films, meta, years, categories }] = await Promise.all([
+          fetchCinetelArchive({ signal }),
+          preloadItalianPosterIndex()
+        ]);
         if (signal.aborted) return;
         state.archiveFilms = films;
         state.archiveMeta = meta;
@@ -3038,7 +3131,8 @@ async function init() {
 
   const [configRes, top50Idx] = await Promise.all([
     fetchConfiguration().catch(() => null),
-    fetchTop50Index()
+    fetchTop50Index(),
+    preloadItalianPosterIndex()
   ]);
 
   state.top50Index = top50Idx;
