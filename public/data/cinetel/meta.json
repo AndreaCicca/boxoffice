@@ -13,5 +13,92 @@
     "totalDailyRows": 115578,
     "totalSnapshots": 6348
   },
-  "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite"
+  "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite",
+  "categories": [
+    {
+      "name": "Drammatico",
+      "count": 3233
+    },
+    {
+      "name": "Commedia",
+      "count": 2475
+    },
+    {
+      "name": "Azione",
+      "count": 1295
+    },
+    {
+      "name": "Thriller",
+      "count": 1276
+    },
+    {
+      "name": "Avventura",
+      "count": 1267
+    },
+    {
+      "name": "Crime",
+      "count": 1000
+    },
+    {
+      "name": "Romantico",
+      "count": 986
+    },
+    {
+      "name": "Horror",
+      "count": 628
+    },
+    {
+      "name": "Animazione",
+      "count": 546
+    },
+    {
+      "name": "Biografico",
+      "count": 509
+    },
+    {
+      "name": "Fantasy",
+      "count": 466
+    },
+    {
+      "name": "Fantascienza",
+      "count": 405
+    },
+    {
+      "name": "Documentario",
+      "count": 342
+    },
+    {
+      "name": "Famiglia",
+      "count": 326
+    },
+    {
+      "name": "Storico",
+      "count": 326
+    },
+    {
+      "name": "Eventi & Riedizioni",
+      "count": 317
+    },
+    {
+      "name": "Musicale",
+      "count": 308
+    },
+    {
+      "name": "Anime",
+      "count": 125
+    },
+    {
+      "name": "Sport",
+      "count": 92
+    },
+    {
+      "name": "Western",
+      "count": 18
+    }
+  ],
+  "genresCoverage": {
+    "matchedImdb": 6605,
+    "withGenres": 6683,
+    "total": 6865
+  }
 }

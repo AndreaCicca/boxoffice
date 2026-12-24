@@ -76,9 +76,11 @@ const state = {
   archiveFilms: [],
   archiveMeta: null,
   archiveYears: [],
+  archiveCategories: [],
   archiveQuery: '',
   archiveCountry: 'ALL',
   archiveYear: 'ALL',
+  archiveCategory: 'ALL',
   archiveSort: 'allIncasso:desc',
   archiveLimit: 100,
   archiveFiltered: [],
@@ -127,6 +129,7 @@ const els = {
   archiveCountryFilterGroup: document.getElementById('archiveCountryFilterGroup'),
   archiveYearSelect: document.getElementById('archiveYearSelect'),
   archiveSortSelect: document.getElementById('archiveSortSelect'),
+  archiveCategoryBar: document.getElementById('archiveCategoryBar'),
   archiveContent: document.getElementById('archiveContent'),
   archiveHeadline: document.getElementById('archiveHeadline'),
   archiveSubtitle: document.getElementById('archiveSubtitle'),
@@ -467,6 +470,7 @@ function syncUrl() {
     url.searchParams.delete('from');
     url.searchParams.delete('to');
     url.searchParams.delete('q');
+    url.searchParams.delete('cat');
   } else if (state.viewMode === 'archive') {
     url.searchParams.set('view', 'archive');
     url.searchParams.delete('weekend');
@@ -475,10 +479,16 @@ function syncUrl() {
     const q = state.archiveQuery.trim();
     if (q) url.searchParams.set('q', q);
     else url.searchParams.delete('q');
+    if (state.archiveCategory && state.archiveCategory !== 'ALL') {
+      url.searchParams.set('cat', state.archiveCategory);
+    } else {
+      url.searchParams.delete('cat');
+    }
   } else {
     url.searchParams.delete('view');
     url.searchParams.delete('weekend');
     url.searchParams.delete('q');
+    url.searchParams.delete('cat');
     if (state.from) url.searchParams.set('from', state.from);
     if (state.to) url.searchParams.set('to', state.to);
   }
@@ -1192,6 +1202,49 @@ function closeDrawer() {
   applyAtmosphere(...state.defaultAtmosphere, { focused: false });
 }
 
+function getCategoryDisplayLabel(cat) {
+  return cat === '__NONE__' ? 'Senza categoria' : cat;
+}
+
+function renderArchiveCategoryBar() {
+  if (!els.archiveCategoryBar) return;
+  els.archiveCategoryBar.innerHTML = '';
+
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = `cat-chip ${state.archiveCategory === 'ALL' ? 'active' : ''}`;
+  allBtn.innerHTML = `<span>Tutte</span><span class="cat-chip-count">${formatInt(state.archiveFilms.length)}</span>`;
+  allBtn.addEventListener('click', () => {
+    state.archiveCategory = 'ALL';
+    state.archiveLimit = 100;
+    syncUrl();
+    renderArchiveCategoryBar();
+    renderArchiveView();
+  });
+  els.archiveCategoryBar.appendChild(allBtn);
+
+  for (const item of state.archiveCategories) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `cat-chip ${state.archiveCategory === item.name ? 'active' : ''}`;
+    btn.dataset.category = item.name;
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = getCategoryDisplayLabel(item.name);
+    const countSpan = document.createElement('span');
+    countSpan.className = 'cat-chip-count';
+    countSpan.textContent = formatInt(item.count);
+    btn.append(labelSpan, countSpan);
+    btn.addEventListener('click', () => {
+      state.archiveCategory = item.name;
+      state.archiveLimit = 100;
+      syncUrl();
+      renderArchiveCategoryBar();
+      renderArchiveView();
+    });
+    els.archiveCategoryBar.appendChild(btn);
+  }
+}
+
 function getFilteredArchiveFilms() {
   const qNorm = normalizeSearchText(state.archiveQuery);
   const tokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
@@ -1201,6 +1254,11 @@ function getFilteredArchiveFilms() {
     if (state.archiveCountry === 'USA' && f.nazione !== 'USA') return false;
     if (state.archiveCountry === 'OTHER' && ['ITA', 'COP', 'USA'].includes(f.nazione)) return false;
     if (state.archiveYear !== 'ALL' && f.releaseYear !== state.archiveYear) return false;
+    if (state.archiveCategory === '__NONE__') {
+      if (f.genres.length > 0) return false;
+    } else if (state.archiveCategory !== 'ALL') {
+      if (!f.genres.includes(state.archiveCategory)) return false;
+    }
     if (tokens.length) {
       return tokens.every((t) => f.searchText.includes(t));
     }
@@ -1260,8 +1318,9 @@ function renderArchiveView() {
   state.archiveFiltered = filtered;
 
   const hasQuery = Boolean(state.archiveQuery.trim());
+  const hasCategory = state.archiveCategory !== 'ALL';
   const hasFilters =
-    hasQuery || state.archiveCountry !== 'ALL' || state.archiveYear !== 'ALL';
+    hasQuery || hasCategory || state.archiveCountry !== 'ALL' || state.archiveYear !== 'ALL';
 
   if (els.archiveSearchClearBtn) {
     els.archiveSearchClearBtn.classList.toggle('hidden', !hasQuery);
@@ -1270,8 +1329,15 @@ function renderArchiveView() {
     els.archiveResetFiltersBtn.classList.toggle('hidden', !hasFilters);
   }
 
-  if (hasQuery) {
+  const catLabel = hasCategory ? getCategoryDisplayLabel(state.archiveCategory) : '';
+  if (hasQuery && hasCategory) {
+    els.archiveHeadline.textContent = `Risultati per “${state.archiveQuery.trim()}” in ${catLabel}`;
+  } else if (hasQuery) {
     els.archiveHeadline.textContent = `Risultati per “${state.archiveQuery.trim()}”`;
+  } else if (hasCategory && state.archiveYear !== 'ALL') {
+    els.archiveHeadline.textContent = `${catLabel} • ${state.archiveYear}`;
+  } else if (hasCategory) {
+    els.archiveHeadline.textContent = `Archivio • ${catLabel}`;
   } else if (state.archiveYear !== 'ALL') {
     els.archiveHeadline.textContent = `Archivio film del ${state.archiveYear}`;
   } else {
@@ -1406,6 +1472,17 @@ function renderArchiveView() {
     distSpan.textContent = `${f.distribuzione} • #${f.progFilm}`;
 
     filmCell.append(titleRow, distSpan);
+    if (Array.isArray(f.genres) && f.genres.length) {
+      const genresRow = document.createElement('div');
+      genresRow.className = 'film-genres-inline';
+      for (const g of f.genres.slice(0, 3)) {
+        const tag = document.createElement('span');
+        tag.className = 'genre-mini-tag';
+        tag.textContent = g;
+        genresRow.appendChild(tag);
+      }
+      filmCell.appendChild(genresRow);
+    }
     rowWrap.append(thumbBox, filmCell);
     tdFilm.appendChild(rowWrap);
 
@@ -1489,10 +1566,14 @@ function openArchiveDrawer(film) {
       .catch(() => {});
   }
 
+  const genreBadgesHtml = Array.isArray(film.genres)
+    ? film.genres.map((g) => `<span class="badge badge-neutral">${g}</span>`).join('')
+    : '';
   els.drawerBadges.innerHTML = `
     <span class="badge badge-gold">Picco #${film.peakPos || '—'}</span>
     <span class="badge badge-neutral">${formatInt(film.daysInTop10)} gg in Top 10</span>
     <span class="country-chip">${film.nazione}</span>
+    ${genreBadgesHtml}
   `;
   els.drawerTitle.textContent = film.titolo;
   els.drawerMeta.textContent = `${film.distribuzione} • Prima programmazione: ${film.releaseIso ? formatItalianDate(film.releaseIso) : 'n.d.'} • ID #${film.progFilm}`;
@@ -1539,6 +1620,7 @@ function openArchiveDrawer(film) {
 
   if (els.drawerActions) {
     els.drawerActions.innerHTML = '';
+    let hasActions = false;
     if (film.anchorDate) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1552,10 +1634,19 @@ function openArchiveDrawer(film) {
         loadPeriod(targetDate, targetDate);
       });
       els.drawerActions.appendChild(btn);
-      els.drawerActions.classList.remove('hidden');
-    } else {
-      els.drawerActions.classList.add('hidden');
+      hasActions = true;
     }
+    if (film.imdbId) {
+      const imdbLink = document.createElement('a');
+      imdbLink.className = 'action-link';
+      imdbLink.href = `https://www.imdb.com/title/${encodeURIComponent(film.imdbId)}/`;
+      imdbLink.target = '_blank';
+      imdbLink.rel = 'noopener noreferrer';
+      imdbLink.textContent = 'Scheda IMDb ↗';
+      els.drawerActions.appendChild(imdbLink);
+      hasActions = true;
+    }
+    els.drawerActions.classList.toggle('hidden', !hasActions);
   }
 
   els.drawerBackdrop.classList.remove('hidden');
@@ -1630,12 +1721,13 @@ async function loadArchiveView({ focusSearch = false } = {}) {
   if (!state.archiveLoaded) {
     setLoading(true);
     try {
-      const { films, meta, years } = await fetchCinetelArchive({ signal });
+      const { films, meta, years, categories } = await fetchCinetelArchive({ signal });
       if (signal.aborted) return;
 
       state.archiveFilms = films;
       state.archiveMeta = meta;
       state.archiveYears = years;
+      state.archiveCategories = categories || [];
       state.archiveLoaded = true;
 
       if (els.archiveYearSelect) {
@@ -1652,6 +1744,7 @@ async function loadArchiveView({ focusSearch = false } = {}) {
       if (els.archiveDownloadSqliteLink && meta?.releaseAssetUrl) {
         els.archiveDownloadSqliteLink.href = meta.releaseAssetUrl;
       }
+      renderArchiveCategoryBar();
     } catch (err) {
       if (err.name === 'AbortError') return;
       showBanner({
@@ -2332,6 +2425,7 @@ function bindEvents() {
       state.archiveQuery = '';
       state.archiveCountry = 'ALL';
       state.archiveYear = 'ALL';
+      state.archiveCategory = 'ALL';
       state.archiveSort = 'allIncasso:desc';
       state.archiveLimit = 100;
       if (els.archiveSearchInput) els.archiveSearchInput.value = '';
@@ -2342,6 +2436,7 @@ function bindEvents() {
           b.classList.toggle('active', b.dataset.country === 'ALL');
         }
       }
+      renderArchiveCategoryBar();
       syncUrl();
       renderArchiveView();
     });
@@ -2503,6 +2598,7 @@ async function init() {
   const params = new URLSearchParams(window.location.search);
   const urlView = params.get('view');
   const urlQuery = params.get('q') || '';
+  const urlCat = params.get('cat') || 'ALL';
   const urlWeekend = params.get('weekend');
   const urlFrom = params.get('from');
   const urlTo = params.get('to');
@@ -2549,6 +2645,7 @@ async function init() {
 
   if (urlView === 'archive') {
     state.archiveQuery = urlQuery;
+    state.archiveCategory = urlCat || 'ALL';
     if (els.archiveSearchInput) {
       els.archiveSearchInput.value = urlQuery;
     }

@@ -26,6 +26,8 @@ function enrichFilm(film) {
   const titolo = String(film.titolo || '').trim();
   const distribuzione = String(film.distribuzione || 'N/D').trim();
   const nazione = String(film.nazione || 'N/D').trim().toUpperCase();
+  const genres = Array.isArray(film.genres) ? film.genres.filter(Boolean) : [];
+  const imdbId = film.imdbId ? String(film.imdbId) : null;
 
   return {
     ...film,
@@ -33,6 +35,8 @@ function enrichFilm(film) {
     titolo,
     distribuzione,
     nazione,
+    imdbId,
+    genres,
     allIncasso,
     allPresenze,
     releaseIso,
@@ -42,7 +46,9 @@ function enrichFilm(film) {
     bestDayPresenze: Number(film.bestDayPresenze) || 0,
     peakPos: Number(film.peakPos) || 0,
     daysInTop10: Number(film.daysInTop10) || 0,
-    searchText: normalizeSearchText(`${titolo} ${distribuzione} ${nazione} ${releaseYear} ${progFilm}`)
+    searchText: normalizeSearchText(
+      `${titolo} ${distribuzione} ${nazione} ${releaseYear} ${genres.join(' ')} ${progFilm}`
+    )
   };
 }
 
@@ -50,7 +56,7 @@ function enrichFilm(film) {
  * Lazy-load and index the complete historical Cinetel archive (films.json + meta.json).
  * Cached in memory for the current session.
  * @param {{ signal?: AbortSignal }} options
- * @returns {Promise<{ films: Array, meta: object | null, years: string[] }>}
+ * @returns {Promise<{ films: Array, meta: object | null, years: string[], categories: Array<{ name: string, count: number }> }>}
  */
 export async function fetchCinetelArchive({ signal } = {}) {
   if (cachedArchive) return cachedArchive;
@@ -68,19 +74,35 @@ export async function fetchCinetelArchive({ signal } = {}) {
   const meta = metaRes && metaRes.ok ? await metaRes.json().catch(() => null) : null;
 
   const yearSet = new Set();
+  const categoryCounts = new Map();
+  let uncategorizedCount = 0;
+
   const films = Array.isArray(rawFilms)
     ? rawFilms.map((f) => {
         const enriched = enrichFilm(f);
         if (enriched.releaseYear && /^\d{4}$/.test(enriched.releaseYear)) {
           yearSet.add(enriched.releaseYear);
         }
+        if (enriched.genres.length) {
+          for (const g of enriched.genres) {
+            categoryCounts.set(g, (categoryCounts.get(g) || 0) + 1);
+          }
+        } else {
+          uncategorizedCount += 1;
+        }
         return enriched;
       })
     : [];
 
   const years = [...yearSet].sort((a, b) => b.localeCompare(a));
+  const categories = [...categoryCounts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'it'));
+  if (uncategorizedCount > 0) {
+    categories.push({ name: '__NONE__', count: uncategorizedCount });
+  }
 
-  cachedArchive = { films, meta, years };
+  cachedArchive = { films, meta, years, categories };
   return cachedArchive;
 }
 
@@ -114,7 +136,9 @@ export function archiveFilmsToCsv(films = []) {
     'bestDayDate',
     'bestDayIncasso',
     'anchorDate',
-    'lastCheckedDate'
+    'lastCheckedDate',
+    'imdbId',
+    'genres'
   ];
 
   const rows = [headers.join(',')];
@@ -136,7 +160,9 @@ export function archiveFilmsToCsv(films = []) {
         f.bestDayDate || '',
         (Number(f.bestDayIncasso) || 0).toFixed(2),
         f.anchorDate || '',
-        f.lastCheckedDate || ''
+        f.lastCheckedDate || '',
+        f.imdbId || '',
+        Array.isArray(f.genres) ? f.genres.join(', ') : ''
       ]
         .map(csvEscape)
         .join(',')

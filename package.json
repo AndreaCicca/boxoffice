@@ -11,6 +11,7 @@
     "report": "node scripts/generate-report.mjs",
     "sync:top50": "node scripts/sync-cinecitta-top50.mjs",
     "sync:db": "node scripts/sync-cinetel-db.mjs",
+    "enrich:genres": "node scripts/enrich-cinetel-genres.mjs",
     "build:db": "node scripts/build-cinetel-sqlite.mjs"
   },
   "dependencies": {

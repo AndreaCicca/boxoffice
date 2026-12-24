@@ -94,7 +94,15 @@ function buildSchema(db) {
       best_day_incasso REAL NOT NULL,
       best_day_presenze INTEGER NOT NULL,
       last_total_change_date TEXT,
-      last_checked_date TEXT NOT NULL
+      last_checked_date TEXT NOT NULL,
+      imdb_id TEXT,
+      genres TEXT
+    );
+
+    CREATE TABLE film_genres (
+      prog_film INTEGER NOT NULL REFERENCES films(prog_film),
+      genre TEXT NOT NULL,
+      PRIMARY KEY (prog_film, genre)
     );
 
     CREATE TABLE daily_top10 (
@@ -121,6 +129,7 @@ function buildSchema(db) {
     CREATE INDEX idx_films_prima_prog ON films(prima_prog);
     CREATE INDEX idx_films_titolo ON films(titolo COLLATE NOCASE);
     CREATE INDEX idx_films_distribuzione ON films(distribuzione);
+    CREATE INDEX idx_film_genres_genre ON film_genres(genre);
     CREATE INDEX idx_daily_top10_film_date ON daily_top10(prog_film, date);
     CREATE INDEX idx_snapshots_film_date ON film_total_snapshots(prog_film, as_of_date);
 
@@ -208,8 +217,11 @@ function main() {
         first_top10_date, last_top10_date, anchor_date,
         peak_pos, days_in_top10,
         best_day_date, best_day_incasso, best_day_presenze,
-        last_total_change_date, last_checked_date
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        last_total_change_date, last_checked_date, imdb_id, genres
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertFilmGenre = db.prepare(`
+      INSERT OR IGNORE INTO film_genres (prog_film, genre) VALUES (?, ?)
     `);
     const insertDaily = db.prepare(`
       INSERT INTO daily_top10 (date, pos, prog_film, incasso, presenze, anteprima)
@@ -242,6 +254,7 @@ function main() {
         const id = Number(f.progFilm);
         if (!Number.isFinite(id) || id <= 0) continue;
         filmIdSet.add(id);
+        const filmGenres = Array.isArray(f.genres) ? f.genres.filter(Boolean) : [];
         insertFilm.run(
           id,
           String(f.titolo ?? ''),
@@ -259,8 +272,13 @@ function main() {
           Number(f.bestDayIncasso) || 0,
           Math.round(Number(f.bestDayPresenze) || 0),
           f.lastTotalChangeDate || null,
-          String(f.lastCheckedDate ?? '')
+          String(f.lastCheckedDate ?? ''),
+          f.imdbId || null,
+          filmGenres.length ? filmGenres.join(', ') : null
         );
+        for (const genre of filmGenres) {
+          insertFilmGenre.run(id, String(genre));
+        }
         insertedFilms += 1;
       }
 
@@ -348,7 +366,9 @@ function main() {
     'best_day_incasso',
     'best_day_presenze',
     'last_total_change_date',
-    'last_checked_date'
+    'last_checked_date',
+    'imdb_id',
+    'genres'
   ];
 
   const sortedFilms = [...films].sort((a, b) => (b.allIncasso || 0) - (a.allIncasso || 0));
@@ -372,7 +392,9 @@ function main() {
         Number(f.bestDayIncasso || 0).toFixed(2),
         Math.round(Number(f.bestDayPresenze) || 0),
         f.lastTotalChangeDate || '',
-        f.lastCheckedDate || ''
+        f.lastCheckedDate || '',
+        f.imdbId || '',
+        Array.isArray(f.genres) ? f.genres.join(', ') : ''
       ]
         .map(csvEscape)
         .join(',')
@@ -404,7 +426,8 @@ function main() {
     '## Schema SQLite',
     '',
     '- `meta(key, value)` — metadata e stato copertura',
-    '- `films(prog_film, titolo, prima_prog, nazione, distribuzione, all_incasso, all_presenze, first_top10_date, last_top10_date, anchor_date, peak_pos, days_in_top10, best_day_date, best_day_incasso, best_day_presenze, last_total_change_date, last_checked_date)`',
+    '- `films(prog_film, titolo, prima_prog, nazione, distribuzione, all_incasso, all_presenze, first_top10_date, last_top10_date, anchor_date, peak_pos, days_in_top10, best_day_date, best_day_incasso, best_day_presenze, last_total_change_date, last_checked_date, imdb_id, genres)`',
+    '- `film_genres(prog_film, genre)` — tabella normalizzata delle categorie/generi (IMDb Datasets + tag Anime / Eventi & Riedizioni)',
     '- `daily_top10(date, pos, prog_film, incasso, presenze, anteprima)`',
     '- `film_total_snapshots(as_of_date, prog_film, all_incasso, all_presenze, source_date)`',
     '- `v_film_daily_deltas` — view con `delta_incasso` e `delta_presenze` tra snapshot consecutivi',
@@ -426,6 +449,14 @@ function main() {
     'FROM v_film_daily_deltas',
     'WHERE prog_film = 23015',
     'ORDER BY as_of_date;',
+    '',
+    '-- Top 15 incassi per categoria (es. Anime)',
+    'SELECT f.prog_film, f.titolo, f.prima_prog, f.all_incasso, f.genres',
+    'FROM films f',
+    'JOIN film_genres g ON g.prog_film = f.prog_film',
+    "WHERE g.genre = 'Anime'",
+    'ORDER BY f.all_incasso DESC',
+    'LIMIT 15;',
     '```'
   ];
 

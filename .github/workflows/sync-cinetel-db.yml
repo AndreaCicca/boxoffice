@@ -26,6 +26,11 @@ on:
         required: false
         type: boolean
         default: false
+      refresh_genres:
+        description: 'Riprova il match dei generi IMDb sui film senza categoria'
+        required: false
+        type: boolean
+        default: false
       from_date:
         description: 'Data iniziale esplicita YYYY-MM-DD (opzionale)'
         required: false
@@ -84,6 +89,14 @@ jobs:
           fi
 
           node scripts/sync-cinetel-db.mjs "${ARGS[@]}"
+
+      - name: Enrich film genres (IMDb datasets)
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.refresh_genres }}" = "true" ]; then
+            node scripts/enrich-cinetel-genres.mjs --retry-unmatched
+          else
+            node scripts/enrich-cinetel-genres.mjs
+          fi
 
       - name: Build SQLite database and CSV export
         run: node scripts/build-cinetel-sqlite.mjs

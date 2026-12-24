@@ -572,6 +572,8 @@ async function main() {
   mkdirSync(opts.publicDir, { recursive: true });
 
   const prevState = readJsonSafe(statePath, {});
+  const prevMeta = readJsonSafe(metaPath, {});
+  const genresCache = readJsonSafe(join(opts.dataDir, 'genres.json'), {});
   const dailyByYear = loadYearlyDir(dailyDir);
   const snapshotsByYear = loadYearlyDir(snapshotsDir);
   const filmsMap = loadFilmsMap(filmsPath);
@@ -623,6 +625,7 @@ async function main() {
       const isNew = !film;
 
       if (!film) {
+        const cachedGenre = genresCache[String(item.progFilm)];
         film = {
           progFilm: item.progFilm,
           titolo: item.titolo,
@@ -640,7 +643,9 @@ async function main() {
           bestDayIncasso: item.incasso,
           bestDayPresenze: item.presenze,
           lastTotalChangeDate: null,
-          lastCheckedDate: latestAvailableDate
+          lastCheckedDate: latestAvailableDate,
+          imdbId: cachedGenre?.imdbId ?? null,
+          genres: Array.isArray(cachedGenre?.genres) ? cachedGenre.genres : []
         };
         filmsMap.set(item.progFilm, film);
       } else {
@@ -653,6 +658,13 @@ async function main() {
         film.allIncasso = item.allIncasso;
         film.allPresenze = item.allPresenze;
         film.lastCheckedDate = latestAvailableDate;
+        const cachedGenre = genresCache[String(item.progFilm)];
+        if (cachedGenre) {
+          if (film.imdbId === undefined) film.imdbId = cachedGenre.imdbId ?? null;
+          if (!Array.isArray(film.genres)) {
+            film.genres = Array.isArray(cachedGenre.genres) ? cachedGenre.genres : [];
+          }
+        }
       }
 
       const isActive =
@@ -734,7 +746,9 @@ async function main() {
       missingHistoricalDaysCount: archive.missingHistoricalDaysCount,
       lastRunAt: nowIso,
       stats: archive.stats,
-      releaseAssetUrl: RELEASE_ASSET_URL
+      releaseAssetUrl: RELEASE_ASSET_URL,
+      ...(Array.isArray(prevMeta.categories) ? { categories: prevMeta.categories } : {}),
+      ...(prevMeta.genresCoverage ? { genresCoverage: prevMeta.genresCoverage } : {})
     };
 
     writeFileSync(statePath, `${JSON.stringify(statePayload, null, 2)}\n`, 'utf8');
