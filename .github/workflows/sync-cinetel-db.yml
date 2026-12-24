@@ -31,6 +31,11 @@ on:
         required: false
         type: boolean
         default: false
+      backfill_mymovies:
+        description: 'Recupera tutti i weekend storici MYmovies Top 20 Italia dal 2006-01-08'
+        required: false
+        type: boolean
+        default: false
       from_date:
         description: 'Data iniziale esplicita YYYY-MM-DD (opzionale)'
         required: false
@@ -98,13 +103,21 @@ jobs:
             node scripts/enrich-cinetel-genres.mjs
           fi
 
+      - name: Sync MYmovies Top 20 Italia
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.backfill_mymovies }}" = "true" ]; then
+            node scripts/sync-mymovies-top20.mjs --backfill-all
+          else
+            node scripts/sync-mymovies-top20.mjs --backfill-weeks 52 --recent-weeks 3
+          fi
+
       - name: Build SQLite database and CSV export
         run: node scripts/build-cinetel-sqlite.mjs
 
       - name: Commit and push updated JSON database to main
         run: |
-          if [ -z "$(git status --porcelain data/cinetel/ public/data/cinetel/)" ]; then
-            echo "Nessuna modifica ai dati JSON Cinetel — nessun commit creato."
+          if [ -z "$(git status --porcelain data/cinetel/ public/data/cinetel/ data/mymovies/ public/data/mymovies/)" ]; then
+            echo "Nessuna modifica ai dati JSON — nessun commit creato."
             exit 0
           fi
 
@@ -112,8 +125,8 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/cinetel/ public/data/cinetel/
-          git commit -m "chore(db): aggiorna database storico Cinetel (${LATEST_DATE})"
+          git add data/cinetel/ public/data/cinetel/ data/mymovies/ public/data/mymovies/
+          git commit -m "chore(db): aggiorna database storico Cinetel & MYmovies (${LATEST_DATE})"
           git pull --rebase origin main
           git push origin main
 
@@ -121,21 +134,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ASSETS=(build/cinetel-boxoffice.sqlite build/cinetel-films.csv public/data/cinetel/meta.json)
+          if [ -f build/mymovies-films.csv ]; then
+            ASSETS+=(build/mymovies-films.csv)
+          fi
           if gh release view database-latest >/dev/null 2>&1; then
-            gh release upload database-latest \
-              build/cinetel-boxoffice.sqlite \
-              build/cinetel-films.csv \
-              public/data/cinetel/meta.json \
-              --clobber
+            gh release upload database-latest "${ASSETS[@]}" --clobber
             gh release edit database-latest \
               --title "Cinetel Box Office Database (Latest)" \
               --notes-file build/release-notes.md \
               --latest
           else
-            gh release create database-latest \
-              build/cinetel-boxoffice.sqlite \
-              build/cinetel-films.csv \
-              public/data/cinetel/meta.json \
+            gh release create database-latest "${ASSETS[@]}" \
               --title "Cinetel Box Office Database (Latest)" \
               --notes-file build/release-notes.md \
               --latest

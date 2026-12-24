@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "earliestWeekend": "2006-01-08",
+  "oldestSyncedWeekend": "2006-01-08",
+  "latestSyncedWeekend": "2026-12-20",
+  "backfillComplete": true,
+  "missingWeekendsCount": 0,
+  "lastRunAt": "2026-12-24T00:54:56.417Z",
+  "stats": {
+    "totalFilms": 5810,
+    "totalWeekendsChecked": 1094,
+    "totalWeekendsWithData": 1026,
+    "totalRows": 20319,
+    "matchedCinetelPosters": 4313
+  }
+}

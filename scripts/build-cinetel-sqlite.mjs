@@ -133,6 +133,37 @@ function buildSchema(db) {
     CREATE INDEX idx_daily_top10_film_date ON daily_top10(prog_film, date);
     CREATE INDEX idx_snapshots_film_date ON film_total_snapshots(prog_film, as_of_date);
 
+    CREATE TABLE mymovies_films (
+      slug TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      titolo TEXT NOT NULL,
+      regia TEXT,
+      genere TEXT,
+      nazione TEXT,
+      anno INTEGER,
+      poster_url TEXT,
+      all_incasso INTEGER NOT NULL,
+      peak_pos INTEGER NOT NULL,
+      weeks_in_top20 INTEGER NOT NULL,
+      first_weekend TEXT,
+      last_weekend TEXT,
+      best_weekend_date TEXT,
+      best_weekend_incasso INTEGER NOT NULL
+    );
+
+    CREATE TABLE mymovies_top20 (
+      weekend_date TEXT NOT NULL,
+      pos INTEGER NOT NULL,
+      slug TEXT NOT NULL REFERENCES mymovies_films(slug),
+      incasso_weekend INTEGER NOT NULL,
+      incasso_totale INTEGER NOT NULL,
+      PRIMARY KEY (weekend_date, slug)
+    );
+
+    CREATE INDEX idx_mymovies_films_incasso ON mymovies_films(all_incasso DESC);
+    CREATE INDEX idx_mymovies_films_genere ON mymovies_films(genere);
+    CREATE INDEX idx_mymovies_top20_slug_date ON mymovies_top20(slug, weekend_date);
+
     CREATE VIEW v_film_daily_deltas AS
     SELECT
       s.as_of_date,
@@ -179,6 +210,12 @@ function main() {
   const dailyYears = loadYearlyDir(dailyDir);
   const snapshotYears = loadYearlyDir(snapshotsDir);
 
+  const mmDataDir = join(process.cwd(), 'data', 'mymovies');
+  const mmPublicDir = join(process.cwd(), 'public', 'data', 'mymovies');
+  const mmFilms = readJsonSafe(join(mmPublicDir, 'films.json'), []);
+  const mmWeekendsYears = loadYearlyDir(join(mmDataDir, 'weekends'));
+  const mmState = readJsonSafe(join(mmDataDir, 'state.json'), {});
+
   const dbFinalPath = join(opts.outDir, 'cinetel-boxoffice.sqlite');
   const dbTmpPath = `${dbFinalPath}.tmp`;
   const csvFinalPath = join(opts.outDir, 'cinetel-films.csv');
@@ -200,6 +237,8 @@ function main() {
   let insertedFilms = 0;
   let insertedDaily = 0;
   let insertedSnapshots = 0;
+  let insertedMmFilms = 0;
+  let insertedMmRows = 0;
 
   try {
     db.exec(`
@@ -229,6 +268,17 @@ function main() {
     `);
     const insertSnapshot = db.prepare(`
       INSERT INTO film_total_snapshots (as_of_date, prog_film, all_incasso, all_presenze, source_date)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    const insertMmFilm = db.prepare(`
+      INSERT INTO mymovies_films (
+        slug, url, titolo, regia, genere, nazione, anno, poster_url,
+        all_incasso, peak_pos, weeks_in_top20, first_weekend, last_weekend,
+        best_weekend_date, best_weekend_incasso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertMmTop20 = db.prepare(`
+      INSERT OR REPLACE INTO mymovies_top20 (weekend_date, pos, slug, incasso_weekend, incasso_totale)
       VALUES (?, ?, ?, ?, ?)
     `);
 
@@ -323,6 +373,48 @@ function main() {
         }
       }
 
+      const mmSlugSet = new Set();
+      for (const mf of mmFilms) {
+        if (!mf?.slug) continue;
+        mmSlugSet.add(mf.slug);
+        insertMmFilm.run(
+          String(mf.slug),
+          String(mf.url ?? ''),
+          String(mf.titolo ?? ''),
+          mf.regia || null,
+          mf.genere || null,
+          mf.nazione || null,
+          mf.anno ? Math.round(Number(mf.anno)) : null,
+          mf.posterUrl || null,
+          Math.round(Number(mf.allIncasso) || 0),
+          Math.round(Number(mf.peakPos) || 0),
+          Math.round(Number(mf.weeksInTop20) || 0),
+          mf.firstWeekend || null,
+          mf.lastWeekend || null,
+          mf.bestWeekendDate || null,
+          Math.round(Number(mf.bestWeekendIncasso) || 0)
+        );
+        insertedMmFilms += 1;
+      }
+
+      for (const { data } of mmWeekendsYears) {
+        for (const wkDate of Object.keys(data).sort()) {
+          const wk = data[wkDate];
+          if (!wk || wk.empty || !Array.isArray(wk.films)) continue;
+          for (const entry of wk.films) {
+            if (!mmSlugSet.has(entry.slug)) continue;
+            insertMmTop20.run(
+              wkDate,
+              Math.round(Number(entry.pos) || 0),
+              entry.slug,
+              Math.round(Number(entry.incassoWeekend) || 0),
+              Math.round(Number(entry.incassoTotale) || 0)
+            );
+            insertedMmRows += 1;
+          }
+        }
+      }
+
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -403,6 +495,58 @@ function main() {
   writeFileSync(csvTmpPath, `${csvLines.join('\n')}\n`, 'utf8');
   renameSync(csvTmpPath, csvFinalPath);
 
+  // Build MYmovies CSV if present
+  const mmCsvFinalPath = join(opts.outDir, 'mymovies-films.csv');
+  const mmCsvTmpPath = `${mmCsvFinalPath}.tmp`;
+  let mmCsvSize = '';
+  if (mmFilms.length > 0) {
+    const mmCols = [
+      'slug',
+      'url',
+      'titolo',
+      'regia',
+      'genere',
+      'nazione',
+      'anno',
+      'poster_url',
+      'all_incasso',
+      'peak_pos',
+      'weeks_in_top20',
+      'first_weekend',
+      'last_weekend',
+      'best_weekend_date',
+      'best_weekend_incasso'
+    ];
+    const sortedMm = [...mmFilms].sort((a, b) => (b.allIncasso || 0) - (a.allIncasso || 0));
+    const mmLines = [mmCols.join(',')];
+    for (const mf of sortedMm) {
+      mmLines.push(
+        [
+          mf.slug,
+          mf.url,
+          mf.titolo,
+          mf.regia || '',
+          mf.genere || '',
+          mf.nazione || '',
+          mf.anno || '',
+          mf.posterUrl || '',
+          Math.round(Number(mf.allIncasso) || 0),
+          Math.round(Number(mf.peakPos) || 0),
+          Math.round(Number(mf.weeksInTop20) || 0),
+          mf.firstWeekend || '',
+          mf.lastWeekend || '',
+          mf.bestWeekendDate || '',
+          Math.round(Number(mf.bestWeekendIncasso) || 0)
+        ]
+          .map(csvEscape)
+          .join(',')
+      );
+    }
+    writeFileSync(mmCsvTmpPath, `${mmLines.join('\n')}\n`, 'utf8');
+    renameSync(mmCsvTmpPath, mmCsvFinalPath);
+    mmCsvSize = formatBytes(statSync(mmCsvFinalPath).size);
+  }
+
   const dbSize = formatBytes(statSync(dbFinalPath).size);
   const csvSize = formatBytes(statSync(csvFinalPath).size);
 
@@ -421,7 +565,12 @@ function main() {
     `- **Film unici (\`films\`):** ${insertedFilms.toLocaleString('it-IT')}`,
     `- **Righe Top 10 giornaliera (\`daily_top10\`):** ${insertedDaily.toLocaleString('it-IT')}`,
     `- **Snapshot totali cumulativi (\`film_total_snapshots\`):** ${insertedSnapshots.toLocaleString('it-IT')}`,
-    `- **Asset:** \`cinetel-boxoffice.sqlite\` (${dbSize}), \`cinetel-films.csv\` (${csvSize}), \`meta.json\``,
+    ...(insertedMmFilms > 0
+      ? [
+          `- **MYmovies Top 20 Italia (\`mymovies_films\` / \`mymovies_top20\`):** ${insertedMmFilms.toLocaleString('it-IT')} film, ${insertedMmRows.toLocaleString('it-IT')} righe weekend (${mmState.oldestSyncedWeekend || 'N/D'} → ${mmState.latestSyncedWeekend || 'N/D'})`
+        ]
+      : []),
+    `- **Asset:** \`cinetel-boxoffice.sqlite\` (${dbSize}), \`cinetel-films.csv\` (${csvSize})${mmCsvSize ? `, \`mymovies-films.csv\` (${mmCsvSize})` : ''}, \`meta.json\``,
     '',
     '## Schema SQLite',
     '',
@@ -430,6 +579,8 @@ function main() {
     '- `film_genres(prog_film, genre)` — tabella normalizzata delle categorie/generi (IMDb Datasets + tag Anime / Eventi & Riedizioni)',
     '- `daily_top10(date, pos, prog_film, incasso, presenze, anteprima)`',
     '- `film_total_snapshots(as_of_date, prog_film, all_incasso, all_presenze, source_date)`',
+    '- `mymovies_films(slug, url, titolo, regia, genere, nazione, anno, poster_url, all_incasso, peak_pos, weeks_in_top20, first_weekend, last_weekend, best_weekend_date, best_weekend_incasso)`',
+    '- `mymovies_top20(weekend_date, pos, slug, incasso_weekend, incasso_totale)`',
     '- `v_film_daily_deltas` — view con `delta_incasso` e `delta_presenze` tra snapshot consecutivi',
     '',
     '## Esempi di query SQL',
@@ -464,7 +615,7 @@ function main() {
   renameSync(notesTmpPath, notesFinalPath);
 
   console.log(
-    `Build SQLite completata: ${dbFinalPath} (${dbSize}) | CSV: ${csvFinalPath} (${csvSize}) | films=${insertedFilms}, daily=${insertedDaily}, snapshots=${insertedSnapshots}`
+    `Build SQLite completata: ${dbFinalPath} (${dbSize}) | CSV: ${csvFinalPath} (${csvSize}) | films=${insertedFilms}, daily=${insertedDaily}, snapshots=${insertedSnapshots}, mmFilms=${insertedMmFilms}, mmRows=${insertedMmRows}`
   );
 }
 

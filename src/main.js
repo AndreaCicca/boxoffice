@@ -38,6 +38,10 @@ import {
   normalizeSearchText
 } from './lib/archiveApi.js';
 import {
+  fetchMymoviesArchive,
+  mymoviesFilmsToCsv
+} from './lib/mymoviesApi.js';
+import {
   analyzeBoxOffice,
   formatEur,
   formatInt,
@@ -72,11 +76,17 @@ const state = {
   top50Gaps: null,
   prevIsNonConsecutive: false,
   activeWeekendId: '',
+  archiveSource: 'cinetel', // 'cinetel' | 'mymovies'
   archiveLoaded: false,
   archiveFilms: [],
   archiveMeta: null,
   archiveYears: [],
   archiveCategories: [],
+  mymoviesLoaded: false,
+  mymoviesFilms: [],
+  mymoviesMeta: null,
+  mymoviesYears: [],
+  mymoviesCategories: [],
   archiveQuery: '',
   archiveCountry: 'ALL',
   archiveYear: 'ALL',
@@ -96,6 +106,7 @@ const state = {
   sortKey: 'pos:asc',
   selectedFilmId: null,
   selectedArchiveFilm: null,
+  drawerPosterPref: 'auto', // 'auto' | 'it' | 'imdb'
   drawerHistory: [],
   drawerController: null,
   visuals: new Map(),
@@ -124,6 +135,7 @@ const els = {
   top50MissingText: document.getElementById('top50MissingText'),
   top50MissingFallbackBtn: document.getElementById('top50MissingFallbackBtn'),
   archiveControls: document.getElementById('archiveControls'),
+  archiveSourceGroup: document.getElementById('archiveSourceGroup'),
   archiveSearchInput: document.getElementById('archiveSearchInput'),
   archiveSearchClearBtn: document.getElementById('archiveSearchClearBtn'),
   archiveCountryFilterGroup: document.getElementById('archiveCountryFilterGroup'),
@@ -144,6 +156,7 @@ const els = {
   archiveExportCsvBtn: document.getElementById('archiveExportCsvBtn'),
   archiveDownloadSqliteLink: document.getElementById('archiveDownloadSqliteLink'),
   archiveResetFiltersBtn: document.getElementById('archiveResetFiltersBtn'),
+  archiveTableHeadRow: document.getElementById('archiveTableHeadRow'),
   archiveTableBody: document.getElementById('archiveTableBody'),
   archiveLoadMoreWrap: document.getElementById('archiveLoadMoreWrap'),
   archiveLoadMoreBtn: document.getElementById('archiveLoadMoreBtn'),
@@ -199,6 +212,7 @@ const els = {
   filmDrawer: document.getElementById('filmDrawer'),
   drawerWash: document.getElementById('drawerWash'),
   drawerPosterWrap: document.getElementById('drawerPosterWrap'),
+  drawerPosterSwitch: document.getElementById('drawerPosterSwitch'),
   drawerPalette: document.getElementById('drawerPalette'),
   closeDrawerBtn: document.getElementById('closeDrawerBtn'),
   drawerBadges: document.getElementById('drawerBadges'),
@@ -307,6 +321,23 @@ function updateDefaultAtmosphereFromTop3() {
   }
 }
 
+function attachPosterFallback(img, fallbackUrl) {
+  if (!fallbackUrl || fallbackUrl === img.src) return;
+  img.addEventListener(
+    'error',
+    () => {
+      if (img.dataset.fallbackApplied) return;
+      img.dataset.fallbackApplied = '1';
+      img.src = fallbackUrl;
+    },
+    { once: true }
+  );
+}
+
+function getFilmKeyForVisual(film) {
+  return film.progFilm ?? film.slug;
+}
+
 function renderPodiumPosters() {
   if (!state.analysis || !els.podiumPosters) return;
   const top3 = state.analysis.films.slice(0, 3);
@@ -352,6 +383,7 @@ function renderPodiumPosters() {
       img.src = visual.posterUrl;
       img.alt = `Locandina ${f.titolo}`;
       img.loading = 'eager';
+      attachPosterFallback(img, visual.fallbackPosterUrl);
       box.appendChild(img);
     } else {
       const mono = document.createElement('span');
@@ -393,9 +425,10 @@ function renderPodiumPosters() {
 }
 
 function updateRowVisual(film, visual) {
+  const key = String(getFilmKeyForVisual(film));
   const containers = [els.filmsTableBody, els.archiveTableBody].filter(Boolean);
   for (const container of containers) {
-    const thumbBox = container.querySelector(`[data-film-thumb="${film.progFilm}"]`);
+    const thumbBox = container.querySelector(`[data-film-thumb="${CSS.escape(key)}"]`);
     if (thumbBox) {
       thumbBox.innerHTML = '';
       if (visual.thumbUrl) {
@@ -404,6 +437,7 @@ function updateRowVisual(film, visual) {
         img.src = visual.thumbUrl;
         img.alt = '';
         img.loading = 'lazy';
+        attachPosterFallback(img, visual.fallbackPosterUrl);
         thumbBox.appendChild(img);
       } else {
         const mono = document.createElement('span');
@@ -412,7 +446,7 @@ function updateRowVisual(film, visual) {
         thumbBox.appendChild(mono);
       }
     }
-    const rowEl = container.querySelector(`tr[data-film-id="${film.progFilm}"]`);
+    const rowEl = container.querySelector(`tr[data-film-id="${CSS.escape(key)}"]`);
     if (rowEl && visual.palette) {
       if (visual.palette.primary) rowEl.style.setProperty('--row-color', visual.palette.primary);
       if (visual.palette.secondary) rowEl.style.setProperty('--row-secondary', visual.palette.secondary);
@@ -471,11 +505,17 @@ function syncUrl() {
     url.searchParams.delete('to');
     url.searchParams.delete('q');
     url.searchParams.delete('cat');
+    url.searchParams.delete('src');
   } else if (state.viewMode === 'archive') {
     url.searchParams.set('view', 'archive');
     url.searchParams.delete('weekend');
     url.searchParams.delete('from');
     url.searchParams.delete('to');
+    if (state.archiveSource === 'mymovies') {
+      url.searchParams.set('src', 'mymovies');
+    } else {
+      url.searchParams.delete('src');
+    }
     const q = state.archiveQuery.trim();
     if (q) url.searchParams.set('q', q);
     else url.searchParams.delete('q');
@@ -489,6 +529,7 @@ function syncUrl() {
     url.searchParams.delete('weekend');
     url.searchParams.delete('q');
     url.searchParams.delete('cat');
+    url.searchParams.delete('src');
     if (state.from) url.searchParams.set('from', state.from);
     if (state.to) url.searchParams.set('to', state.to);
   }
@@ -901,6 +942,7 @@ function renderTable() {
       img.src = existingVisual.thumbUrl;
       img.alt = '';
       img.loading = 'lazy';
+      attachPosterFallback(img, existingVisual.fallbackPosterUrl);
       thumbBox.appendChild(img);
     } else {
       const mono = document.createElement('span');
@@ -1029,18 +1071,78 @@ function applyDrawerVisual(film, visual) {
   els.filmDrawer.style.setProperty('--drawer-ink-dark', palette.lightAccent || palette.primary);
   applyAtmosphere(palette.primary, palette.secondary, palette.primary, { focused: true });
 
+  const itUrl = visual?.itPosterUrl || '';
+  const imdbUrl = visual?.imdbPosterUrl || '';
+  const hasBoth = Boolean(itUrl && imdbUrl && itUrl !== imdbUrl);
+
+  let activeUrl = visual?.posterUrl || '';
+  let activeFallback = visual?.fallbackPosterUrl || '';
+  if (hasBoth) {
+    if (state.drawerPosterPref === 'imdb') {
+      activeUrl = imdbUrl;
+      activeFallback = '';
+    } else {
+      activeUrl = itUrl;
+      activeFallback = visual?.itThumbUrl || '';
+    }
+  } else if (itUrl) {
+    activeUrl = itUrl;
+    activeFallback = visual?.itThumbUrl || '';
+  } else if (imdbUrl) {
+    activeUrl = imdbUrl;
+    activeFallback = '';
+  }
+
   els.drawerPosterWrap.innerHTML = '';
-  if (visual?.posterUrl) {
+  if (activeUrl) {
     const img = document.createElement('img');
     img.className = 'drawer-poster-img';
-    img.src = visual.posterUrl;
+    img.src = activeUrl;
     img.alt = `Locandina ${film.titolo}`;
+    attachPosterFallback(img, activeFallback);
     els.drawerPosterWrap.appendChild(img);
   } else {
     const mono = document.createElement('span');
     mono.className = 'poster-monogram';
     mono.textContent = getMonogram(film.titolo);
     els.drawerPosterWrap.appendChild(mono);
+  }
+
+  if (els.drawerPosterSwitch) {
+    els.drawerPosterSwitch.innerHTML = '';
+    if (hasBoth) {
+      const currentPref = state.drawerPosterPref === 'imdb' ? 'imdb' : 'it';
+      const btnIt = document.createElement('button');
+      btnIt.type = 'button';
+      btnIt.className = `poster-switch-btn ${currentPref === 'it' ? 'active' : ''}`;
+      btnIt.textContent = 'IT';
+      btnIt.title = 'Locandina italiana (MYmovies)';
+      btnIt.addEventListener('click', () => {
+        state.drawerPosterPref = 'it';
+        applyDrawerVisual(film, visual);
+      });
+
+      const btnImdb = document.createElement('button');
+      btnImdb.type = 'button';
+      btnImdb.className = `poster-switch-btn ${currentPref === 'imdb' ? 'active' : ''}`;
+      btnImdb.textContent = 'IMDb';
+      btnImdb.title = 'Locandina internazionale (IMDb)';
+      btnImdb.addEventListener('click', () => {
+        state.drawerPosterPref = 'imdb';
+        applyDrawerVisual(film, visual);
+      });
+
+      els.drawerPosterSwitch.append(btnIt, btnImdb);
+      els.drawerPosterSwitch.classList.remove('hidden');
+    } else if (itUrl) {
+      const tag = document.createElement('span');
+      tag.className = 'poster-origin-badge';
+      tag.textContent = 'Locandina IT';
+      els.drawerPosterSwitch.appendChild(tag);
+      els.drawerPosterSwitch.classList.remove('hidden');
+    } else {
+      els.drawerPosterSwitch.classList.add('hidden');
+    }
   }
 
   els.drawerPalette.innerHTML = `
@@ -1057,6 +1159,41 @@ function applyDrawerVisual(film, visual) {
   return palette;
 }
 
+function hydrateDrawerVisualWithBothPosters(film) {
+  const key = getFilmKeyForVisual(film);
+  const existing = state.visuals.get(key);
+  const initialPalette = applyDrawerVisual(film, existing);
+  if (!existing || (existing.itPosterUrl && !existing.imdbChecked)) {
+    resolveFilmVisual(film, { includeImdbIfItalian: true })
+      .then((visual) => {
+        state.visuals.set(key, visual);
+        updateRowVisual(film, visual);
+        if (state.selectedFilmId === key) {
+          const p = applyDrawerVisual(film, visual);
+          if (state.drawerHistory.length) {
+            renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
+          }
+          if (visual.regia && els.drawerMeta && !els.drawerMeta.textContent.includes('Regia:')) {
+            els.drawerMeta.textContent += ` • Regia: ${visual.regia}`;
+          }
+          if (visual.mymoviesUrl && els.drawerActions && !els.drawerActions.querySelector('[data-mymovies-link]')) {
+            const mmLink = document.createElement('a');
+            mmLink.dataset.mymoviesLink = '1';
+            mmLink.className = 'action-link';
+            mmLink.href = visual.mymoviesUrl;
+            mmLink.target = '_blank';
+            mmLink.rel = 'noopener noreferrer';
+            mmLink.textContent = 'Scheda MYmovies ↗';
+            els.drawerActions.appendChild(mmLink);
+            els.drawerActions.classList.remove('hidden');
+          }
+        }
+      })
+      .catch(() => {});
+  }
+  return initialPalette;
+}
+
 function openDrawer(progFilm) {
   if (!state.analysis) return;
   const film = state.analysis.films.find((f) => f.progFilm === progFilm);
@@ -1068,6 +1205,7 @@ function openDrawer(progFilm) {
   }
   state.selectedArchiveFilm = null;
   state.selectedFilmId = progFilm;
+  state.drawerPosterPref = 'auto';
   if (els.drawerActions) {
     els.drawerActions.innerHTML = '';
     els.drawerActions.classList.add('hidden');
@@ -1077,19 +1215,7 @@ function openDrawer(progFilm) {
   }
 
   const existingVisual = state.visuals.get(progFilm);
-  const initialPalette = applyDrawerVisual(film, existingVisual);
-  if (!existingVisual) {
-    resolveFilmVisual(film)
-      .then((visual) => {
-        state.visuals.set(film.progFilm, visual);
-        updateRowVisual(film, visual);
-        if (state.selectedFilmId === film.progFilm) {
-          const p = applyDrawerVisual(film, visual);
-          renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
-        }
-      })
-      .catch(() => {});
-  }
+  const initialPalette = hydrateDrawerVisualWithBothPosters(film);
 
   const statusBadgeHtml = film.statusTag
     ? `<span class="badge badge-${film.statusTone}">${film.statusTag}</span>`
@@ -1100,7 +1226,20 @@ function openDrawer(progFilm) {
     <span class="country-chip">${film.nazione}</span>
   `;
   els.drawerTitle.textContent = film.titolo;
-  els.drawerMeta.textContent = `${film.distribuzione} • Prima programmazione: ${film.releaseIso ? formatItalianDate(film.releaseIso) : 'n.d.'}`;
+  const regiaSuffix = existingVisual?.regia ? ` • Regia: ${existingVisual.regia}` : '';
+  els.drawerMeta.textContent = `${film.distribuzione} • Prima programmazione: ${film.releaseIso ? formatItalianDate(film.releaseIso) : 'n.d.'}${regiaSuffix}`;
+
+  if (existingVisual?.mymoviesUrl && els.drawerActions) {
+    const mmLink = document.createElement('a');
+    mmLink.dataset.mymoviesLink = '1';
+    mmLink.className = 'action-link';
+    mmLink.href = existingVisual.mymoviesUrl;
+    mmLink.target = '_blank';
+    mmLink.rel = 'noopener noreferrer';
+    mmLink.textContent = 'Scheda MYmovies ↗';
+    els.drawerActions.appendChild(mmLink);
+    els.drawerActions.classList.remove('hidden');
+  }
 
   const screenKpis = isTop50
     ? `
@@ -1199,14 +1338,32 @@ function getCategoryDisplayLabel(cat) {
   return cat === '__NONE__' ? 'Senza categoria' : cat;
 }
 
+function getActiveArchiveCollection() {
+  if (state.archiveSource === 'mymovies') {
+    return {
+      films: state.mymoviesFilms,
+      meta: state.mymoviesMeta,
+      years: state.mymoviesYears,
+      categories: state.mymoviesCategories
+    };
+  }
+  return {
+    films: state.archiveFilms,
+    meta: state.archiveMeta,
+    years: state.archiveYears,
+    categories: state.archiveCategories
+  };
+}
+
 function renderArchiveCategoryBar() {
   if (!els.archiveCategoryBar) return;
   els.archiveCategoryBar.innerHTML = '';
+  const { films, categories } = getActiveArchiveCollection();
 
   const allBtn = document.createElement('button');
   allBtn.type = 'button';
   allBtn.className = `cat-chip ${state.archiveCategory === 'ALL' ? 'active' : ''}`;
-  allBtn.innerHTML = `<span>Tutte</span><span class="cat-chip-count">${formatInt(state.archiveFilms.length)}</span>`;
+  allBtn.innerHTML = `<span>Tutte</span><span class="cat-chip-count">${formatInt(films.length)}</span>`;
   allBtn.addEventListener('click', () => {
     state.archiveCategory = 'ALL';
     state.archiveLimit = 100;
@@ -1216,7 +1373,7 @@ function renderArchiveCategoryBar() {
   });
   els.archiveCategoryBar.appendChild(allBtn);
 
-  for (const item of state.archiveCategories) {
+  for (const item of categories) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `cat-chip ${state.archiveCategory === item.name ? 'active' : ''}`;
@@ -1238,14 +1395,75 @@ function renderArchiveCategoryBar() {
   }
 }
 
+function syncArchiveSourceControls() {
+  const isMm = state.archiveSource === 'mymovies';
+  if (els.archiveSourceGroup) {
+    for (const b of els.archiveSourceGroup.querySelectorAll('.seg-btn')) {
+      b.classList.toggle('active', b.dataset.source === state.archiveSource);
+    }
+  }
+  if (els.archiveSearchInput) {
+    els.archiveSearchInput.placeholder = isMm
+      ? 'Cerca su MYmovies Top 20 dal 2006 (titolo, regista, genere)...'
+      : 'Cerca tra tutti i film dal 1994 (es. Madoka, Gladiatore, 01 Distribution)...';
+  }
+  if (els.archiveCountryFilterGroup) {
+    els.archiveCountryFilterGroup.classList.toggle('hidden', isMm);
+  }
+
+  const { years } = getActiveArchiveCollection();
+  if (els.archiveYearSelect) {
+    els.archiveYearSelect.innerHTML = '<option value="ALL">Tutti gli anni</option>';
+    for (const y of years) {
+      const opt = document.createElement('option');
+      opt.value = y;
+      opt.textContent = y;
+      els.archiveYearSelect.appendChild(opt);
+    }
+    if (!years.includes(state.archiveYear)) {
+      state.archiveYear = 'ALL';
+    }
+    els.archiveYearSelect.value = state.archiveYear;
+  }
+
+  if (els.archiveTableHeadRow) {
+    els.archiveTableHeadRow.innerHTML = isMm
+      ? `
+        <th class="num">#</th>
+        <th>Film &amp; Regia</th>
+        <th class="center">Naz.</th>
+        <th class="center">Anno</th>
+        <th class="center">Picco</th>
+        <th class="num">Sett. Top 20</th>
+        <th class="num">Miglior weekend</th>
+        <th class="num">Incasso totale</th>
+      `
+      : `
+        <th class="num">#</th>
+        <th>Film &amp; Distribuzione</th>
+        <th class="center">Naz.</th>
+        <th>Uscita</th>
+        <th class="center">Picco</th>
+        <th class="num">Gg Top 10</th>
+        <th class="num">Miglior giorno</th>
+        <th class="num">Presenze totali</th>
+        <th class="num">Incasso totale</th>
+      `;
+  }
+}
+
 function getFilteredArchiveFilms() {
+  const isMm = state.archiveSource === 'mymovies';
+  const { films } = getActiveArchiveCollection();
   const qNorm = normalizeSearchText(state.archiveQuery);
   const tokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
 
-  let list = state.archiveFilms.filter((f) => {
-    if (state.archiveCountry === 'ITA' && f.nazione !== 'ITA' && f.nazione !== 'COP') return false;
-    if (state.archiveCountry === 'USA' && f.nazione !== 'USA') return false;
-    if (state.archiveCountry === 'OTHER' && ['ITA', 'COP', 'USA'].includes(f.nazione)) return false;
+  let list = films.filter((f) => {
+    if (!isMm) {
+      if (state.archiveCountry === 'ITA' && f.nazione !== 'ITA' && f.nazione !== 'COP') return false;
+      if (state.archiveCountry === 'USA' && f.nazione !== 'USA') return false;
+      if (state.archiveCountry === 'OTHER' && ['ITA', 'COP', 'USA'].includes(f.nazione)) return false;
+    }
     if (state.archiveYear !== 'ALL' && f.releaseYear !== state.archiveYear) return false;
     if (state.archiveCategory === '__NONE__') {
       if (f.genres.length > 0) return false;
@@ -1260,11 +1478,21 @@ function getFilteredArchiveFilms() {
 
   const [key, dir] = state.archiveSort.split(':');
   const mult = dir === 'asc' ? 1 : -1;
+  const sortField = isMm
+    ? key === 'bestDayIncasso'
+      ? 'bestWeekendIncasso'
+      : key === 'daysInTop10'
+        ? 'weeksInTop20'
+        : key === 'allPresenze' || key === 'avgTicket'
+          ? 'allIncasso'
+          : key
+    : key;
+
   list = [...list].sort((a, b) => {
-    if (key === 'titolo') {
+    if (sortField === 'titolo') {
       return a.titolo.localeCompare(b.titolo, 'it') * mult;
     }
-    if (key === 'releaseIso') {
+    if (sortField === 'releaseIso') {
       const av = a.releaseIso || '';
       const bv = b.releaseIso || '';
       if (!av && !bv) return 0;
@@ -1272,7 +1500,7 @@ function getFilteredArchiveFilms() {
       if (!bv) return -1;
       return av.localeCompare(bv) * mult;
     }
-    return ((a[key] ?? 0) - (b[key] ?? 0)) * mult;
+    return ((a[sortField] ?? 0) - (b[sortField] ?? 0)) * mult;
   });
 
   return list;
@@ -1291,9 +1519,10 @@ function hydrateArchiveVisuals(visibleFilms) {
       concurrency: 3,
       signal: controller.signal,
       onUpdate: (film, visual) => {
-        state.visuals.set(film.progFilm, visual);
+        const key = getFilmKeyForVisual(film);
+        state.visuals.set(key, visual);
         updateRowVisual(film, visual);
-        if (state.selectedFilmId === film.progFilm && state.selectedArchiveFilm) {
+        if (state.selectedFilmId === key && state.selectedArchiveFilm) {
           const p = applyDrawerVisual(film, visual);
           if (state.drawerHistory.length) {
             renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
@@ -1305,15 +1534,20 @@ function hydrateArchiveVisuals(visibleFilms) {
 }
 
 function renderArchiveView() {
-  if (!state.archiveLoaded || !els.archiveTableBody) return;
+  const isMm = state.archiveSource === 'mymovies';
+  if ((isMm ? !state.mymoviesLoaded : !state.archiveLoaded) || !els.archiveTableBody) return;
 
+  const { films } = getActiveArchiveCollection();
   const filtered = getFilteredArchiveFilms();
   state.archiveFiltered = filtered;
 
   const hasQuery = Boolean(state.archiveQuery.trim());
   const hasCategory = state.archiveCategory !== 'ALL';
   const hasFilters =
-    hasQuery || hasCategory || state.archiveCountry !== 'ALL' || state.archiveYear !== 'ALL';
+    hasQuery ||
+    hasCategory ||
+    (!isMm && state.archiveCountry !== 'ALL') ||
+    state.archiveYear !== 'ALL';
 
   if (els.archiveSearchClearBtn) {
     els.archiveSearchClearBtn.classList.toggle('hidden', !hasQuery);
@@ -1323,6 +1557,7 @@ function renderArchiveView() {
   }
 
   const catLabel = hasCategory ? getCategoryDisplayLabel(state.archiveCategory) : '';
+  const baseTitle = isMm ? 'MYmovies Top 20 Italia (2006–oggi)' : 'Tutti i film dal 1994';
   if (hasQuery && hasCategory) {
     els.archiveHeadline.textContent = `Risultati per “${state.archiveQuery.trim()}” in ${catLabel}`;
   } else if (hasQuery) {
@@ -1330,16 +1565,19 @@ function renderArchiveView() {
   } else if (hasCategory && state.archiveYear !== 'ALL') {
     els.archiveHeadline.textContent = `${catLabel} • ${state.archiveYear}`;
   } else if (hasCategory) {
-    els.archiveHeadline.textContent = `Archivio • ${catLabel}`;
+    els.archiveHeadline.textContent = `${isMm ? 'MYmovies' : 'Archivio'} • ${catLabel}`;
   } else if (state.archiveYear !== 'ALL') {
-    els.archiveHeadline.textContent = `Archivio film del ${state.archiveYear}`;
+    els.archiveHeadline.textContent = `${isMm ? 'MYmovies Top 20' : 'Archivio film'} del ${state.archiveYear}`;
   } else {
-    els.archiveHeadline.textContent = 'Tutti i film dal 1994';
+    els.archiveHeadline.textContent = baseTitle;
   }
 
-  const totalCount = state.archiveFilms.length;
+  els.archiveSubtitle.textContent = isMm
+    ? 'Storico completo dei weekend Top 20 Italia di MYmovies con locandine ufficiali italiane, registi e generi.'
+    : 'Incassi cumulativi aggiornati anche per i titoli usciti dalla Top 10 giornaliera.';
+
+  const totalCount = films.length;
   const totalIncasso = filtered.reduce((s, f) => s + f.allIncasso, 0);
-  const totalPresenze = filtered.reduce((s, f) => s + f.allPresenze, 0);
   const leader = filtered.length
     ? filtered.reduce((best, f) => (f.allIncasso > best.allIncasso ? f : best), filtered[0])
     : null;
@@ -1349,9 +1587,17 @@ function renderArchiveView() {
   els.archiveKpiIncasso.textContent = formatCompactPulseEur(totalIncasso);
   els.archiveKpiIncassoSub.textContent =
     filtered.length === totalCount ? 'Totale intero archivio' : 'Somma risultati filtrati';
-  els.archiveKpiPresenze.textContent = formatInt(totalPresenze);
-  els.archiveKpiPresenzeSub.textContent =
-    totalPresenze > 0 ? `Biglietto medio: ${formatEur(totalIncasso / totalPresenze)}` : '—';
+
+  if (isMm) {
+    const totalWeeks = filtered.reduce((s, f) => s + (f.weeksInTop20 || 0), 0);
+    els.archiveKpiPresenze.textContent = formatInt(totalWeeks);
+    els.archiveKpiPresenzeSub.textContent = 'Presenze settimanali in Top 20';
+  } else {
+    const totalPresenze = filtered.reduce((s, f) => s + f.allPresenze, 0);
+    els.archiveKpiPresenze.textContent = formatInt(totalPresenze);
+    els.archiveKpiPresenzeSub.textContent =
+      totalPresenze > 0 ? `Biglietto medio: ${formatEur(totalIncasso / totalPresenze)}` : '—';
+  }
 
   if (leader) {
     els.archiveKpiLeader.textContent = leader.titolo;
@@ -1366,7 +1612,7 @@ function renderArchiveView() {
   if (!filtered.length) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 9;
+    td.colSpan = isMm ? 8 : 9;
     td.style.textAlign = 'center';
     td.style.padding = '28px';
     td.style.color = 'var(--ink-muted)';
@@ -1381,6 +1627,7 @@ function renderArchiveView() {
   const maxIncasso = Math.max(...visible.map((x) => x.allIncasso), 1);
 
   visible.forEach((f, idx) => {
+    const filmKey = getFilmKeyForVisual(f);
     const ratio = Math.max(0, Math.min(1, f.allIncasso / maxIncasso));
     const dynWght = Math.round(320 + ratio * 440);
     const dynWghtDark = Math.round(280 + ratio * 400);
@@ -1390,23 +1637,24 @@ function renderArchiveView() {
 
     const tr = document.createElement('tr');
     tr.tabIndex = 0;
-    tr.dataset.filmId = String(f.progFilm);
-    const existingVisual = state.visuals.get(f.progFilm);
+    tr.dataset.filmId = String(filmKey);
+    const existingVisual = state.visuals.get(filmKey);
     const rowPalette = existingVisual?.palette || fallbackPaletteForTitle(f.titolo);
     tr.style.setProperty('--row-color', rowPalette.primary);
     tr.style.setProperty('--row-secondary', rowPalette.secondary);
     tr.style.setProperty('--row-ink', rowPalette.inkAccent);
     tr.style.setProperty('--row-ink-dark', rowPalette.lightAccent || rowPalette.primary);
 
-    tr.addEventListener('click', () => openArchiveDrawer(f));
+    const openFn = () => (isMm ? openMymoviesDrawer(f) : openArchiveDrawer(f));
+    tr.addEventListener('click', openFn);
     tr.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        openArchiveDrawer(f);
+        openFn();
       }
     });
     const focusRow = () => {
-      const p = state.visuals.get(f.progFilm)?.palette || rowPalette;
+      const p = state.visuals.get(filmKey)?.palette || rowPalette;
       applyAtmosphere(p.primary, p.secondary, p.primary, { focused: true });
     };
     const blurRow = () => {
@@ -1429,13 +1677,15 @@ function renderArchiveView() {
 
     const thumbBox = document.createElement('div');
     thumbBox.className = 'film-thumb-box';
-    thumbBox.dataset.filmThumb = String(f.progFilm);
-    if (existingVisual?.thumbUrl) {
+    thumbBox.dataset.filmThumb = String(filmKey);
+    const thumbSrc = existingVisual?.thumbUrl || (isMm ? f.posterUrl : '');
+    if (thumbSrc) {
       const img = document.createElement('img');
       img.className = 'film-poster-thumb';
-      img.src = existingVisual.thumbUrl;
+      img.src = thumbSrc;
       img.alt = '';
       img.loading = 'lazy';
+      attachPosterFallback(img, existingVisual?.fallbackPosterUrl);
       thumbBox.appendChild(img);
     } else {
       const mono = document.createElement('span');
@@ -1462,7 +1712,9 @@ function renderArchiveView() {
 
     const distSpan = document.createElement('span');
     distSpan.className = 'film-dist';
-    distSpan.textContent = `${f.distribuzione} • #${f.progFilm}`;
+    distSpan.textContent = isMm
+      ? f.regia || 'Regia non indicata'
+      : `${f.distribuzione} • #${f.progFilm}`;
 
     filmCell.append(titleRow, distSpan);
     if (Array.isArray(f.genres) && f.genres.length) {
@@ -1481,10 +1733,15 @@ function renderArchiveView() {
 
     const tdNat = document.createElement('td');
     tdNat.className = 'center';
-    tdNat.innerHTML = `<span class="country-chip">${f.nazione}</span>`;
+    tdNat.innerHTML = `<span class="country-chip">${f.nazione || '—'}</span>`;
 
     const tdRelease = document.createElement('td');
-    tdRelease.textContent = f.releaseIso ? formatItalianDate(f.releaseIso) : '—';
+    if (isMm) {
+      tdRelease.className = 'center';
+      tdRelease.textContent = f.releaseYear || '—';
+    } else {
+      tdRelease.textContent = f.releaseIso ? formatItalianDate(f.releaseIso) : '—';
+    }
 
     const tdPeak = document.createElement('td');
     tdPeak.className = 'center';
@@ -1492,25 +1749,44 @@ function renderArchiveView() {
       ? `<span class="rank-pill ${f.peakPos === 1 ? 'rank-1' : ''}">#${f.peakPos}</span>`
       : '—';
 
-    const tdDays = document.createElement('td');
-    tdDays.className = 'num';
-    tdDays.textContent = f.daysInTop10 ? formatInt(f.daysInTop10) : '—';
+    if (isMm) {
+      const tdWeeks = document.createElement('td');
+      tdWeeks.className = 'num';
+      tdWeeks.textContent = f.weeksInTop20 ? formatInt(f.weeksInTop20) : '—';
 
-    const tdBest = document.createElement('td');
-    tdBest.className = 'num';
-    tdBest.innerHTML = f.bestDayIncasso
-      ? `<div>${formatEur(f.bestDayIncasso, true)}</div><small style="color:var(--ink-muted)">${f.bestDayDate ? formatItalianDate(f.bestDayDate) : ''}</small>`
-      : '—';
+      const tdBest = document.createElement('td');
+      tdBest.className = 'num';
+      tdBest.innerHTML = f.bestWeekendIncasso
+        ? `<div>${formatEur(f.bestWeekendIncasso, true)}</div><small style="color:var(--ink-muted)">${f.bestWeekendDate ? formatItalianDate(f.bestWeekendDate) : ''}</small>`
+        : '—';
 
-    const tdPres = document.createElement('td');
-    tdPres.className = 'num';
-    tdPres.textContent = formatInt(f.allPresenze);
+      const tdInc = document.createElement('td');
+      tdInc.className = 'num';
+      tdInc.innerHTML = `<strong>${formatEur(f.allIncasso, true)}</strong>`;
 
-    const tdInc = document.createElement('td');
-    tdInc.className = 'num';
-    tdInc.innerHTML = `<strong>${formatEur(f.allIncasso, false)}</strong>`;
+      tr.append(tdRank, tdFilm, tdNat, tdRelease, tdPeak, tdWeeks, tdBest, tdInc);
+    } else {
+      const tdDays = document.createElement('td');
+      tdDays.className = 'num';
+      tdDays.textContent = f.daysInTop10 ? formatInt(f.daysInTop10) : '—';
 
-    tr.append(tdRank, tdFilm, tdNat, tdRelease, tdPeak, tdDays, tdBest, tdPres, tdInc);
+      const tdBest = document.createElement('td');
+      tdBest.className = 'num';
+      tdBest.innerHTML = f.bestDayIncasso
+        ? `<div>${formatEur(f.bestDayIncasso, true)}</div><small style="color:var(--ink-muted)">${f.bestDayDate ? formatItalianDate(f.bestDayDate) : ''}</small>`
+        : '—';
+
+      const tdPres = document.createElement('td');
+      tdPres.className = 'num';
+      tdPres.textContent = formatInt(f.allPresenze);
+
+      const tdInc = document.createElement('td');
+      tdInc.className = 'num';
+      tdInc.innerHTML = `<strong>${formatEur(f.allIncasso, false)}</strong>`;
+
+      tr.append(tdRank, tdFilm, tdNat, tdRelease, tdPeak, tdDays, tdBest, tdPres, tdInc);
+    }
+
     els.archiveTableBody.appendChild(tr);
   });
 
@@ -1526,6 +1802,88 @@ function renderArchiveView() {
   hydrateArchiveVisuals(visible.slice(0, 20));
 }
 
+function openMymoviesDrawer(film) {
+  if (state.drawerController) {
+    state.drawerController.abort();
+    state.drawerController = null;
+  }
+  state.selectedFilmId = film.slug;
+  state.selectedArchiveFilm = film;
+  state.drawerPosterPref = 'auto';
+  state.drawerHistory = [];
+
+  hydrateDrawerVisualWithBothPosters(film);
+
+  els.drawerBadges.innerHTML = `
+    <span class="badge badge-gold">Picco #${film.peakPos || '—'}</span>
+    <span class="badge badge-neutral">${formatInt(film.weeksInTop20)} sett. in Top 20</span>
+    ${film.nazione ? `<span class="country-chip">${film.nazione}</span>` : ''}
+    ${film.genere ? `<span class="badge badge-neutral">${film.genere}</span>` : ''}
+  `;
+  els.drawerTitle.textContent = film.titolo;
+  els.drawerMeta.textContent = `${film.regia ? `Regia: ${film.regia} • ` : ''}${film.anno || 'n.d.'}`;
+
+  const span =
+    film.firstWeekend && film.lastWeekend
+      ? film.firstWeekend === film.lastWeekend
+        ? formatItalianDate(film.firstWeekend)
+        : `${formatItalianDate(film.firstWeekend)} – ${formatItalianDate(film.lastWeekend)}`
+      : 'n.d.';
+
+  els.drawerKpis.innerHTML = `
+    <div class="drawer-kpi">
+      <span>Incasso totale</span>
+      <strong>${formatEur(film.allIncasso, true)}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Miglior weekend</span>
+      <strong>${film.bestWeekendIncasso > 0 ? formatEur(film.bestWeekendIncasso, true) : '—'}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Posizione massima</span>
+      <strong>#${film.peakPos || '—'}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Settimane in Top 20</span>
+      <strong>${formatInt(film.weeksInTop20)}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Data miglior weekend</span>
+      <strong>${film.bestWeekendDate ? formatItalianDate(film.bestWeekendDate) : '—'}</strong>
+    </div>
+    <div class="drawer-kpi">
+      <span>Periodo in Top 20</span>
+      <strong>${span}</strong>
+    </div>
+  `;
+
+  els.drawerVerdict.textContent = `Dati dalla classifica Top 20 Weekend Italia di MYmovies. Il miglior fine settimana registrato è ${formatEur(film.bestWeekendIncasso, true)} (${film.bestWeekendDate ? formatItalianDate(film.bestWeekendDate) : 'n.d.'}), con un totale cumulativo riportato di ${formatEur(film.allIncasso, true)}.`;
+
+  if (els.drawerActions) {
+    els.drawerActions.innerHTML = '';
+    if (film.url) {
+      const mmLink = document.createElement('a');
+      mmLink.dataset.mymoviesLink = '1';
+      mmLink.className = 'action-link';
+      mmLink.href = film.url;
+      mmLink.target = '_blank';
+      mmLink.rel = 'noopener noreferrer';
+      mmLink.textContent = 'Scheda MYmovies ↗';
+      els.drawerActions.appendChild(mmLink);
+      els.drawerActions.classList.remove('hidden');
+    } else {
+      els.drawerActions.classList.add('hidden');
+    }
+  }
+
+  if (els.drawerChartBox) {
+    els.drawerChartBox.classList.add('hidden');
+  }
+
+  els.drawerBackdrop.classList.remove('hidden');
+  els.filmDrawer.classList.remove('hidden');
+}
+
 function openArchiveDrawer(film) {
   if (state.drawerController) {
     state.drawerController.abort();
@@ -1533,24 +1891,11 @@ function openArchiveDrawer(film) {
   }
   state.selectedFilmId = film.progFilm;
   state.selectedArchiveFilm = film;
+  state.drawerPosterPref = 'auto';
   state.drawerHistory = [];
 
   const existingVisual = state.visuals.get(film.progFilm);
-  const initialPalette = applyDrawerVisual(film, existingVisual);
-  if (!existingVisual) {
-    resolveFilmVisual(film)
-      .then((visual) => {
-        state.visuals.set(film.progFilm, visual);
-        updateRowVisual(film, visual);
-        if (state.selectedFilmId === film.progFilm && state.selectedArchiveFilm) {
-          const p = applyDrawerVisual(film, visual);
-          if (state.drawerHistory.length) {
-            renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(p));
-          }
-        }
-      })
-      .catch(() => {});
-  }
+  const initialPalette = hydrateDrawerVisualWithBothPosters(film);
 
   const genreBadgesHtml = Array.isArray(film.genres)
     ? film.genres.map((g) => `<span class="badge badge-neutral">${g}</span>`).join('')
@@ -1562,7 +1907,8 @@ function openArchiveDrawer(film) {
     ${genreBadgesHtml}
   `;
   els.drawerTitle.textContent = film.titolo;
-  els.drawerMeta.textContent = `${film.distribuzione} • Prima programmazione: ${film.releaseIso ? formatItalianDate(film.releaseIso) : 'n.d.'} • ID #${film.progFilm}`;
+  const regiaSuffix = existingVisual?.regia ? ` • Regia: ${existingVisual.regia}` : '';
+  els.drawerMeta.textContent = `${film.distribuzione} • Prima programmazione: ${film.releaseIso ? formatItalianDate(film.releaseIso) : 'n.d.'} • ID #${film.progFilm}${regiaSuffix}`;
 
   const top10Span =
     film.firstTop10Date && film.lastTop10Date
@@ -1620,6 +1966,17 @@ function openArchiveDrawer(film) {
         loadPeriod(targetDate, targetDate);
       });
       els.drawerActions.appendChild(btn);
+      hasActions = true;
+    }
+    if (existingVisual?.mymoviesUrl) {
+      const mmLink = document.createElement('a');
+      mmLink.dataset.mymoviesLink = '1';
+      mmLink.className = 'action-link';
+      mmLink.href = existingVisual.mymoviesUrl;
+      mmLink.target = '_blank';
+      mmLink.rel = 'noopener noreferrer';
+      mmLink.textContent = 'Scheda MYmovies ↗';
+      els.drawerActions.appendChild(mmLink);
       hasActions = true;
     }
     if (film.imdbId) {
@@ -1704,33 +2061,31 @@ async function loadArchiveView({ focusSearch = false } = {}) {
   hideBanner();
   syncUrl();
 
-  if (!state.archiveLoaded) {
+  const isMm = state.archiveSource === 'mymovies';
+
+  if (isMm ? !state.mymoviesLoaded : !state.archiveLoaded) {
     setLoading(true);
     try {
-      const { films, meta, years, categories } = await fetchCinetelArchive({ signal });
-      if (signal.aborted) return;
-
-      state.archiveFilms = films;
-      state.archiveMeta = meta;
-      state.archiveYears = years;
-      state.archiveCategories = categories || [];
-      state.archiveLoaded = true;
-
-      if (els.archiveYearSelect) {
-        els.archiveYearSelect.innerHTML = '<option value="ALL">Tutti gli anni</option>';
-        for (const y of years) {
-          const opt = document.createElement('option');
-          opt.value = y;
-          opt.textContent = y;
-          els.archiveYearSelect.appendChild(opt);
+      if (isMm) {
+        const { films, meta, years, categories } = await fetchMymoviesArchive({ signal });
+        if (signal.aborted) return;
+        state.mymoviesFilms = films;
+        state.mymoviesMeta = meta;
+        state.mymoviesYears = years;
+        state.mymoviesCategories = categories || [];
+        state.mymoviesLoaded = true;
+      } else {
+        const { films, meta, years, categories } = await fetchCinetelArchive({ signal });
+        if (signal.aborted) return;
+        state.archiveFilms = films;
+        state.archiveMeta = meta;
+        state.archiveYears = years;
+        state.archiveCategories = categories || [];
+        state.archiveLoaded = true;
+        if (els.archiveDownloadSqliteLink && meta?.releaseAssetUrl) {
+          els.archiveDownloadSqliteLink.href = meta.releaseAssetUrl;
         }
-        els.archiveYearSelect.value = state.archiveYear;
       }
-
-      if (els.archiveDownloadSqliteLink && meta?.releaseAssetUrl) {
-        els.archiveDownloadSqliteLink.href = meta.releaseAssetUrl;
-      }
-      renderArchiveCategoryBar();
     } catch (err) {
       if (err.name === 'AbortError') return;
       showBanner({
@@ -1748,11 +2103,23 @@ async function loadArchiveView({ focusSearch = false } = {}) {
     }
   }
 
-  const m = state.archiveMeta;
-  if (m?.oldestSyncedDate && m?.latestSyncedDate) {
-    els.periodMetaText.textContent = `${formatInt(state.archiveFilms.length)} film • ${formatItalianDate(m.oldestSyncedDate)} – ${formatItalianDate(m.latestSyncedDate)} • Storico completo`;
+  syncArchiveSourceControls();
+  renderArchiveCategoryBar();
+
+  if (isMm) {
+    const m = state.mymoviesMeta;
+    if (m?.oldestSyncedWeekend && m?.latestSyncedWeekend) {
+      els.periodMetaText.textContent = `MYmovies Top 20 • ${formatInt(state.mymoviesFilms.length)} film • ${formatItalianDate(m.oldestSyncedWeekend)} – ${formatItalianDate(m.latestSyncedWeekend)}`;
+    } else {
+      els.periodMetaText.textContent = `MYmovies Top 20 • ${formatInt(state.mymoviesFilms.length)} film`;
+    }
   } else {
-    els.periodMetaText.textContent = `${formatInt(state.archiveFilms.length)} film in archivio`;
+    const m = state.archiveMeta;
+    if (m?.oldestSyncedDate && m?.latestSyncedDate) {
+      els.periodMetaText.textContent = `${formatInt(state.archiveFilms.length)} film • ${formatItalianDate(m.oldestSyncedDate)} – ${formatItalianDate(m.latestSyncedDate)} • Storico completo`;
+    } else {
+      els.periodMetaText.textContent = `${formatInt(state.archiveFilms.length)} film in archivio`;
+    }
   }
 
   renderArchiveView();
@@ -2355,6 +2722,18 @@ function bindEvents() {
     });
   }
 
+  if (els.archiveSourceGroup) {
+    els.archiveSourceGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn || btn.dataset.source === state.archiveSource) return;
+      state.archiveSource = btn.dataset.source === 'mymovies' ? 'mymovies' : 'cinetel';
+      state.archiveCategory = 'ALL';
+      state.archiveYear = 'ALL';
+      state.archiveLimit = 100;
+      loadArchiveView();
+    });
+  }
+
   if (els.archiveSearchInput) {
     els.archiveSearchInput.addEventListener('input', (e) => {
       state.archiveQuery = e.target.value;
@@ -2431,9 +2810,13 @@ function bindEvents() {
   if (els.archiveExportCsvBtn) {
     els.archiveExportCsvBtn.addEventListener('click', () => {
       if (!state.archiveFiltered.length) return;
-      const csv = archiveFilmsToCsv(state.archiveFiltered);
-      const suffix = state.archiveYear !== 'ALL' ? `-${state.archiveYear}` : '-1994-oggi';
-      downloadTextFile(`boxoffice-archivio${suffix}.csv`, csv, 'text/csv;charset=utf-8');
+      const isMm = state.archiveSource === 'mymovies';
+      const csv = isMm
+        ? mymoviesFilmsToCsv(state.archiveFiltered)
+        : archiveFilmsToCsv(state.archiveFiltered);
+      const suffix = state.archiveYear !== 'ALL' ? `-${state.archiveYear}` : isMm ? '-2006-oggi' : '-1994-oggi';
+      const prefix = isMm ? 'boxoffice-mymovies' : 'boxoffice-archivio';
+      downloadTextFile(`${prefix}${suffix}.csv`, csv, 'text/csv;charset=utf-8');
       showToast(`Esportati ${formatInt(state.archiveFiltered.length)} film in CSV`);
     });
   }
@@ -2583,6 +2966,7 @@ async function init() {
 
   const params = new URLSearchParams(window.location.search);
   const urlView = params.get('view');
+  const urlSrc = params.get('src') || 'cinetel';
   const urlQuery = params.get('q') || '';
   const urlCat = params.get('cat') || 'ALL';
   const urlWeekend = params.get('weekend');
@@ -2630,6 +3014,7 @@ async function init() {
   scheduleDailyReleaseRefresh(now);
 
   if (urlView === 'archive') {
+    state.archiveSource = urlSrc === 'mymovies' ? 'mymovies' : 'cinetel';
     state.archiveQuery = urlQuery;
     state.archiveCategory = urlCat || 'ALL';
     if (els.archiveSearchInput) {

@@ -20,7 +20,7 @@ Dashboard web e generatore CLI di report sul Box Office italiano: dati live **Ci
 
 ## Funzionalità
 
-- **Tripla vista integrata** — **Classifica Live (Top 10)** con preset rapidi e intervalli personalizzati, **Weekend Top 50** con numero di sale, media per sala, confronto sul weekend precedente e link al PDF originale, e **Archivio Storico (1994–oggi)** con ricerca istantanea su tutti i film dal `1994-08-01` (`?view=archive`), categorie/generi IMDb (`Anime`, `Eventi & Riedizioni`, ecc., anche via `?cat=Anime`), filtri per anno/nazionalità, export CSV e link al database SQLite.
+- **Tripla vista integrata** — **Classifica Live (Top 10)** con preset rapidi e intervalli personalizzati, **Weekend Top 50** con numero di sale, media per sala, confronto sul weekend precedente e link al PDF originale, e **Archivio Storico** con doppia fonte (**Cinetel 1994–oggi** e **MYmovies Top 20 Weekend Italia 2006–oggi**), categorie/generi, export CSV, link al database SQLite e **locandine ufficiali italiane** (con toggle `IT` / `IMDb` nel drawer).
 - **Design editoriale & locandine** — Tipografia variabile dinamica, tema chiaro/scuro e sfumature atmosferiche estratte dai poster dei film tramite proxy IMDb.
 - **Cronaca automatica in italiano** — Sintesi esecutiva sullo stato del mercato, distinzione tra `#1` per incassi e `#1` per presenze, miglior media copia, quota cinema italiano (`ITA + COP`) e distributore leader.
 - **Analisi ed export** — Grafici interattivi (Chart.js), schede laterali di dettaglio per singolo titolo ed esportazione in **Markdown**, **CSV** e **PDF**.
@@ -104,7 +104,8 @@ Apri `http://localhost:5173`.
 | `npm run sync:top50` | Scarica e analizza i nuovi PDF Top 50 di Cinecittà News *(macOS)* |
 | `npm run sync:db` | Sincronizza lo storico Cinetel (`data/cinetel/` e `public/data/cinetel/`) |
 | `npm run enrich:genres` | Arricchisce i generi/categorie dai dataset pubblici IMDb (`data/cinetel/genres.json`) |
-| `npm run build:db` | Genera `build/cinetel-boxoffice.sqlite` e `build/cinetel-films.csv` |
+| `npm run sync:mymovies` | Sincronizza lo storico MYmovies Top 20 Italia (`2006–oggi`) e le locandine italiane |
+| `npm run build:db` | Genera `build/cinetel-boxoffice.sqlite`, `cinetel-films.csv` e `mymovies-films.csv` |
 
 <details>
 <summary><strong>⚙️ Opzioni avanzate CLI & Sync</strong></summary>

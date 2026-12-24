@@ -170,8 +170,19 @@
           </button>
         </div>
 
-        <!-- Historical Archive Controls (1994–today) -->
+        <!-- Historical Archive Controls (Cinetel 1994–today / MYmovies Top 20 2006–today) -->
         <div class="controls-strip archive-bar hidden no-print" id="archiveControls">
+          <div class="archive-source-row">
+            <div class="tab-group" id="archiveSourceGroup" role="group" aria-label="Fonte archivio storico">
+              <button type="button" class="seg-btn active" data-source="cinetel">
+                Cinetel (1994–oggi)
+              </button>
+              <button type="button" class="seg-btn" data-source="mymovies">
+                MYmovies Top 20 (2006–oggi)
+              </button>
+            </div>
+          </div>
+
           <div class="archive-search-wrap">
             <input
               type="search"
@@ -491,7 +502,7 @@
         <div class="table-scroll">
           <table class="bo-table archive-table">
             <thead>
-              <tr>
+              <tr id="archiveTableHeadRow">
                 <th class="num">#</th>
                 <th>Film &amp; Distribuzione</th>
                 <th class="center">Naz.</th>
@@ -532,7 +543,10 @@
       <div id="drawerWash" class="drawer-wash no-print" aria-hidden="true"></div>
       <div class="drawer-header">
         <div class="drawer-header-main">
-          <div class="drawer-poster-wrap" id="drawerPosterWrap"></div>
+          <div class="drawer-poster-col">
+            <div class="drawer-poster-wrap" id="drawerPosterWrap"></div>
+            <div class="drawer-poster-switch hidden no-print" id="drawerPosterSwitch" role="group" aria-label="Versione locandina"></div>
+          </div>
           <div>
             <div class="drawer-badges" id="drawerBadges"></div>
             <h2 id="drawerTitle" class="drawer-title">—</h2>

@@ -1,13 +1,94 @@
 import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.js';
 
-const CACHE_PREFIX = 'bo_posters_v4:';
+const CACHE_PREFIX = 'bo_posters_v5:';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const PROXY_ENDPOINT = '/api/imdb-suggest';
+const IT_POSTERS_ENDPOINT = './data/mymovies/posters.json';
 
 const memoryCache = new Map();
 const jsonpInFlight = new Map();
 let proxyStatus = 'unknown';
+let italianIndexPromise = null;
+let italianIndexCache = null;
+
+function normalizeTitleForItalianLookup(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/&/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toHighResMymoviesPoster(url) {
+  if (!url) return '';
+  return String(url).replace(/\/imm2\.jpg(\?.*)?$/i, '/imm.jpg$1');
+}
+
+async function loadItalianPosterIndex() {
+  if (italianIndexCache) return italianIndexCache;
+  if (!italianIndexPromise) {
+    italianIndexPromise = fetch(IT_POSTERS_ENDPOINT)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        italianIndexCache = data && typeof data === 'object' ? data : { byProgFilm: {}, byTitle: {} };
+        return italianIndexCache;
+      })
+      .catch(() => {
+        italianIndexCache = { byProgFilm: {}, byTitle: {} };
+        return italianIndexCache;
+      });
+  }
+  return italianIndexPromise;
+}
+
+function lookupItalianPoster(film, index) {
+  // Direct MYmovies poster URL (e.g. when browsing MYmovies archive)
+  if (film?.posterUrl && /^https?:\/\//i.test(film.posterUrl)) {
+    return {
+      poster: film.posterUrl,
+      url: film.url || '',
+      regia: film.regia || ''
+    };
+  }
+  if (!index) return null;
+
+  const progKey = film?.progFilm ? String(film.progFilm) : '';
+  if (progKey && index.byProgFilm?.[progKey]) {
+    return index.byProgFilm[progKey];
+  }
+
+  const byTitle = index.byTitle;
+  if (!byTitle) return null;
+
+  const releaseYear = film?.releaseIso ? Number(String(film.releaseIso).slice(0, 4)) : null;
+  const isRerelease = /\b(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|anniversar\w*)\b/i.test(
+    film?.titolo || ''
+  );
+
+  const candidates = buildQueryCandidates(film?.titolo || '');
+  for (const c of candidates) {
+    const key = normalizeTitleForItalianLookup(c);
+    if (!key) continue;
+    const hit = byTitle[key];
+    if (!hit?.poster) continue;
+    if (hit.anno && releaseYear) {
+      const diff = Math.abs(Number(hit.anno) - releaseYear);
+      if (isRerelease) {
+        if (Number(hit.anno) > releaseYear) continue;
+      } else if (diff > 2) {
+        continue;
+      }
+    }
+    return hit;
+  }
+
+  return null;
+}
 
 function normalizeKey(film) {
   const title = String(film.titolo || '')
@@ -288,14 +369,66 @@ async function lookupPosterUrl(film, signal) {
 
 /**
  * Resolve poster URLs and extracted color palette for a single film.
+ * Prefers official Italian MYmovies posters when available, and optionally resolves IMDb poster too.
  * @param {object} film
- * @param {{ signal?: AbortSignal }} options
- * @returns {Promise<{ posterUrl: string, thumbUrl: string, palette: { primary: string, secondary: string, inkAccent: string, lightAccent: string } }>}
+ * @param {{ signal?: AbortSignal, includeImdbIfItalian?: boolean }} options
  */
-export async function resolveFilmVisual(film, { signal } = {}) {
+export async function resolveFilmVisual(
+  film,
+  { signal, includeImdbIfItalian = false } = {}
+) {
   const key = normalizeKey(film);
   const cached = readCache(key);
-  if (cached) return cached;
+  if (cached && (!includeImdbIfItalian || cached.imdbChecked)) {
+    return cached;
+  }
+
+  const itIndex = await loadItalianPosterIndex();
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const itHit = lookupItalianPoster(film, itIndex);
+
+  if (itHit?.poster) {
+    const itThumbUrl = itHit.poster;
+    const itPosterUrl = toHighResMymoviesPoster(itHit.poster);
+    let imdbPosterUrl = cached?.imdbPosterUrl || '';
+    let imdbChecked = Boolean(cached?.imdbChecked);
+
+    if (includeImdbIfItalian && !imdbChecked) {
+      try {
+        const rawImdb = await lookupPosterUrl(film, signal);
+        imdbPosterUrl = rawImdb ? rewriteAmazonImageUrl(rawImdb, 360) : '';
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+      }
+      imdbChecked = true;
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    const palette =
+      cached?.palette || (await extractPaletteFromImage(itThumbUrl, film.titolo));
+
+    const result = {
+      posterUrl: itPosterUrl,
+      thumbUrl: itThumbUrl,
+      fallbackPosterUrl: itThumbUrl,
+      itPosterUrl,
+      itThumbUrl,
+      imdbPosterUrl,
+      imdbChecked,
+      mymoviesUrl: itHit.url || '',
+      regia: itHit.regia || film.regia || '',
+      source: 'mymovies',
+      palette
+    };
+    writeCache(key, result);
+    return result;
+  }
 
   let rawImageUrl = null;
   try {
@@ -316,7 +449,19 @@ export async function resolveFilmVisual(film, { signal } = {}) {
     ? await extractPaletteFromImage(sampleUrl, film.titolo)
     : fallbackPaletteForTitle(film.titolo);
 
-  const result = { posterUrl, thumbUrl, palette };
+  const result = {
+    posterUrl,
+    thumbUrl,
+    fallbackPosterUrl: '',
+    itPosterUrl: '',
+    itThumbUrl: '',
+    imdbPosterUrl: posterUrl,
+    imdbChecked: true,
+    mymoviesUrl: '',
+    regia: film.regia || '',
+    source: 'imdb',
+    palette
+  };
   writeCache(key, result);
   return result;
 }
