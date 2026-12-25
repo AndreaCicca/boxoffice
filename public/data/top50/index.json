@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-17_2026-12-20",
+    "from": "2026-12-17",
+    "to": "2026-12-20",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/12/link-1.pdf",
+    "publishedDate": "2026-12-21",
+    "filmCount": 50,
+    "totalIncasso": 17547925,
+    "totalPresenze": 2044718,
+    "totalCinemas": 3966,
+    "leaderTitle": "AVENGERS: DOOMSDAY",
+    "admissionsFirst": true
+  },
+  {
     "id": "2026-12-03_2026-12-06",
     "from": "2026-12-03",
     "to": "2026-12-06",
