@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "earliestApiDate": "1994-08-01",
   "oldestSyncedDate": "1994-08-01",
-  "latestSyncedDate": "2026-12-24",
+  "latestSyncedDate": "2026-12-25",
   "backfillComplete": true,
   "missingHistoricalDaysCount": 0,
-  "lastRunAt": "2026-12-25T14:14:40.698Z",
+  "lastRunAt": "2026-12-26T13:38:51.404Z",
   "stats": {
-    "totalFilms": 6865,
-    "totalDaysChecked": 11834,
-    "totalDaysWithData": 11563,
-    "totalDailyRows": 115598,
-    "totalSnapshots": 6451
+    "totalFilms": 6868,
+    "totalDaysChecked": 11835,
+    "totalDaysWithData": 11564,
+    "totalDailyRows": 115608,
+    "totalSnapshots": 6495
   },
   "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite",
   "categories": [
@@ -21,11 +21,11 @@
     },
     {
       "name": "Commedia",
-      "count": 2475
+      "count": 2478
     },
     {
       "name": "Azione",
-      "count": 1295
+      "count": 1296
     },
     {
       "name": "Thriller",
@@ -33,7 +33,7 @@
     },
     {
       "name": "Avventura",
-      "count": 1267
+      "count": 1268
     },
     {
       "name": "Crime",
@@ -97,8 +97,8 @@
     }
   ],
   "genresCoverage": {
-    "matchedImdb": 6605,
-    "withGenres": 6683,
-    "total": 6865
+    "matchedImdb": 6608,
+    "withGenres": 6686,
+    "total": 6868
   }
 }

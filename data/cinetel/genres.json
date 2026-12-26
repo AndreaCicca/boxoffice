@@ -6863,5 +6863,8 @@
   "23028": {"imdbId":"tt34966140","imdbYear":2026,"genres":["Commedia","Drammatico"],"isRerelease":false,"isEvent":false},
   "23032": {"imdbId":null,"imdbYear":null,"genres":["Eventi & Riedizioni"],"isRerelease":false,"isEvent":true},
   "23033": {"imdbId":"tt37281055","imdbYear":2026,"genres":["Commedia","Fantasy","Horror"],"isRerelease":false,"isEvent":false},
-  "23073": {"imdbId":"tt22084616","imdbYear":2026,"genres":["Avventura","Azione","Fantasy"],"isRerelease":false,"isEvent":false}
+  "23073": {"imdbId":"tt22084616","imdbYear":2026,"genres":["Avventura","Azione","Fantasy"],"isRerelease":false,"isEvent":false},
+  "23075": {"imdbId":"tt40073520","imdbYear":2026,"genres":["Commedia"],"isRerelease":false,"isEvent":false},
+  "23139": {"imdbId":"tt42697958","imdbYear":2026,"genres":["Commedia"],"isRerelease":false,"isEvent":false},
+  "23140": {"imdbId":"tt26735127","imdbYear":2026,"genres":["Avventura","Azione","Commedia"],"isRerelease":false,"isEvent":false}
 }
