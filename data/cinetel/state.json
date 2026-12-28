@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "earliestApiDate": "1994-08-01",
   "oldestSyncedDate": "1994-08-01",
-  "latestSyncedDate": "2026-12-26",
+  "latestSyncedDate": "2026-12-27",
   "backfillComplete": true,
   "missingHistoricalDaysCount": 0,
-  "lastRunAt": "2026-12-27T13:52:29.347Z",
-  "lastActiveRefreshDate": "2026-12-26",
+  "lastRunAt": "2026-12-28T17:10:39.388Z",
+  "lastActiveRefreshDate": "2026-12-27",
   "lastFullRefreshDate": null,
   "stats": {
     "totalFilms": 6868,
-    "totalDaysChecked": 11836,
-    "totalDaysWithData": 11565,
-    "totalDailyRows": 115618,
-    "totalSnapshots": 6548
+    "totalDaysChecked": 11837,
+    "totalDaysWithData": 11566,
+    "totalDailyRows": 115628,
+    "totalSnapshots": 6607
   }
 }

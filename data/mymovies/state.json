@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "earliestWeekend": "2006-01-08",
   "oldestSyncedWeekend": "2006-01-08",
-  "latestSyncedWeekend": "2026-12-20",
+  "latestSyncedWeekend": "2026-12-27",
   "backfillComplete": true,
   "missingWeekendsCount": 0,
-  "lastRunAt": "2026-12-27T13:52:31.744Z",
+  "lastRunAt": "2026-12-28T17:10:41.256Z",
   "stats": {
-    "totalFilms": 5810,
-    "totalWeekendsChecked": 1094,
-    "totalWeekendsWithData": 1026,
-    "totalRows": 20319,
-    "matchedCinetelPosters": 4313
+    "totalFilms": 5814,
+    "totalWeekendsChecked": 1095,
+    "totalWeekendsWithData": 1027,
+    "totalRows": 20339,
+    "matchedCinetelPosters": 4316
   }
 }
