@@ -1,13 +1,19 @@
-import { formatItalianDate, formatItalianRange } from './dates.js';
+import type {
+  BoxOfficeAnalysis,
+  BoxOfficeReport,
+  ReportInsight,
+  ReportSentiment
+} from '../types/boxoffice.ts';
+import { formatItalianDate, formatItalianRange } from './dates.ts';
 import {
   formatEur,
   formatInt,
   formatPct,
   formatSignedEur,
   formatSignedPct
-} from './analytics.js';
+} from './analytics.ts';
 
-function getSentiment(incassoDeltaPct, hasPrevious) {
+function getSentiment(incassoDeltaPct: number | null, hasPrevious: boolean): ReportSentiment {
   if (!hasPrevious || incassoDeltaPct === null) {
     return { tone: 'neutral', label: 'Istantanea di periodo' };
   }
@@ -23,15 +29,18 @@ function getSentiment(incassoDeltaPct, hasPrevious) {
 /**
  * Generate an automatic Italian editorial report from analyzed box office data.
  */
-export function generateReport(analysis) {
+export function generateReport(analysis: BoxOfficeAnalysis): BoxOfficeReport {
   const { meta, kpis, films, italianShare, highlights, byCountry } = analysis;
   const isTop50 = meta.mode === 'top50';
   const scopeLabel = isTop50 ? 'Top 50 Weekend' : 'Top 10';
   const rangeLabel = formatItalianRange(meta.from, meta.to);
-  const prevRangeLabel = meta.prevFrom && meta.prevTo ? formatItalianRange(meta.prevFrom, meta.prevTo) : '';
+  const prevRangeLabel =
+    meta.prevFrom && meta.prevTo ? formatItalianRange(meta.prevFrom, meta.prevTo) : '';
   const sentiment = getSentiment(kpis.incassoDeltaPct, meta.hasPrevious);
 
-  if (!films.length) {
+  const { leaderByPresenze, leaderByIncasso, splitLeaders } = highlights;
+
+  if (!films.length || !leaderByPresenze || !leaderByIncasso) {
     return {
       headline: `Nessun dato disponibile per ${rangeLabel}`,
       sentiment: { tone: 'neutral', label: 'Dati non disponibili' },
@@ -42,9 +51,7 @@ export function generateReport(analysis) {
     };
   }
 
-  const { leaderByPresenze, leaderByIncasso, splitLeaders } = highlights;
-
-  let headline;
+  let headline: string;
   if (splitLeaders) {
     headline = `${leaderByPresenze.titolo} guida per presenze, ma ${leaderByIncasso.titolo} incassa di più`;
   } else {
@@ -66,7 +73,7 @@ export function generateReport(analysis) {
   p1 += ` I primi tre titoli concentrano il ${formatPct(kpis.top3IncassoShare)} degli incassi della ${scopeLabel}.`;
 
   // Paragraph 2: Leadership & Chart Dynamics
-  let p2;
+  let p2: string;
   if (splitLeaders) {
     p2 = `La classifica — ordinata per biglietti venduti — vede al 1° posto ${leaderByPresenze.titolo} (${leaderByPresenze.distribuzione}) con ${formatInt(leaderByPresenze.presenze)} presenze e ${formatEur(leaderByPresenze.incasso, isTop50)} (biglietto medio ${formatEur(leaderByPresenze.avgTicket)}). Tuttavia, al 2° posto per presenze, ${leaderByIncasso.titolo} (${leaderByIncasso.distribuzione}) conquista il primato negli incassi con ${formatEur(leaderByIncasso.incasso, isTop50)} grazie a un biglietto medio più alto (${formatEur(leaderByIncasso.avgTicket)} su ${formatInt(leaderByIncasso.presenze)} ingressi).`;
   } else {
@@ -80,7 +87,11 @@ export function generateReport(analysis) {
     }
   }
 
-  if (isTop50 && highlights.bestAvgPerCinema && highlights.bestAvgPerCinema.progFilm !== leaderByPresenze.progFilm) {
+  if (
+    isTop50 &&
+    highlights.bestAvgPerCinema &&
+    highlights.bestAvgPerCinema.progFilm !== leaderByPresenze.progFilm
+  ) {
     const best = highlights.bestAvgPerCinema;
     p2 += ` La miglior resa per sala appartiene a ${best.titolo} con ${formatEur(best.avgPerCinema, true)} su ${formatInt(best.cinemas)} cinema.`;
   } else if (highlights.previews.length > 0 && !leaderByPresenze.isPreview) {
@@ -102,7 +113,7 @@ export function generateReport(analysis) {
   }
 
   // Structured Insight Cards
-  const insights = [];
+  const insights: ReportInsight[] = [];
 
   if (isTop50 && highlights.bestAvgPerCinema) {
     const best = highlights.bestAvgPerCinema;
@@ -116,21 +127,33 @@ export function generateReport(analysis) {
   }
 
   if (highlights.previews.length > 0) {
-    const pvList = highlights.previews.slice(0, 3).map((f) => `${f.titolo} (#${f.pos}, ${formatEur(f.incasso, true)})`).join('; ');
+    const pvList = highlights.previews
+      .slice(0, 3)
+      .map((f) => `${f.titolo} (#${f.pos}, ${formatEur(f.incasso, true)})`)
+      .join('; ');
     insights.push({
       category: 'Anteprime',
       tone: 'violet',
       title: `${highlights.previews.length} ${highlights.previews.length === 1 ? 'titolo in anteprima' : 'titoli in anteprima'}`,
-      metric: formatEur(highlights.previews.reduce((s, f) => s + f.incasso, 0), true),
+      metric: formatEur(
+        highlights.previews.reduce((s, f) => s + f.incasso, 0),
+        true
+      ),
       body: pvList
     });
   } else if (highlights.newEntries.length > 0) {
-    const neList = highlights.newEntries.slice(0, 3).map((f) => `${f.titolo} (#${f.pos})`).join(', ');
+    const neList = highlights.newEntries
+      .slice(0, 3)
+      .map((f) => `${f.titolo} (#${f.pos})`)
+      .join(', ');
     insights.push({
       category: 'Novità in sala',
       tone: 'cyan',
       title: `${highlights.newEntries.length} ${highlights.newEntries.length === 1 ? 'nuovo ingresso' : 'nuovi ingressi'}`,
-      metric: formatEur(highlights.newEntries.reduce((s, f) => s + f.incasso, 0), true),
+      metric: formatEur(
+        highlights.newEntries.reduce((s, f) => s + f.incasso, 0),
+        true
+      ),
       body: `Nuovi arrivi nel periodo: ${neList}.`
     });
   }
@@ -161,7 +184,11 @@ export function generateReport(analysis) {
     });
   }
 
-  if (highlights.highestAvgTicket && highlights.lowestAvgTicket && highlights.highestAvgTicket.progFilm !== highlights.lowestAvgTicket.progFilm) {
+  if (
+    highlights.highestAvgTicket &&
+    highlights.lowestAvgTicket &&
+    highlights.highestAvgTicket.progFilm !== highlights.lowestAvgTicket.progFilm
+  ) {
     insights.push({
       category: 'Prezzo medio biglietto',
       tone: 'amber',
@@ -204,14 +231,15 @@ export function generateReport(analysis) {
 /**
  * Render full report and ranking table as Markdown.
  */
-export function reportToMarkdown(analysis, report) {
+export function reportToMarkdown(analysis: BoxOfficeAnalysis, report: BoxOfficeReport): string {
   const { meta, kpis, films, byDistributor, italianShare } = analysis;
   const isTop50 = meta.mode === 'top50';
   const scopeLabel = isTop50 ? 'Top 50 Weekend' : 'Top 10';
   const rangeLabel = formatItalianRange(meta.from, meta.to);
-  const prevRangeLabel = meta.prevFrom && meta.prevTo ? formatItalianRange(meta.prevFrom, meta.prevTo) : 'Periodo prec.';
+  const prevRangeLabel =
+    meta.prevFrom && meta.prevTo ? formatItalianRange(meta.prevFrom, meta.prevTo) : 'Periodo prec.';
 
-  const lines = [];
+  const lines: string[] = [];
   lines.push(`# Report Box Office Italia (${scopeLabel}) — ${rangeLabel}`);
   lines.push('');
   lines.push(`**Stato mercato:** ${report.sentiment.label}`);
@@ -221,13 +249,21 @@ export function reportToMarkdown(analysis, report) {
   lines.push('');
   lines.push('| Indicatore | Valore | Confronto vs ' + prevRangeLabel + ' |');
   lines.push('| --- | ---: | ---: |');
-  lines.push(`| Incasso ${scopeLabel} | ${formatEur(kpis.totalIncasso, isTop50)} | ${formatSignedPct(kpis.incassoDeltaPct)} |`);
-  lines.push(`| Presenze ${scopeLabel} | ${formatInt(kpis.totalPresenze)} | ${formatSignedPct(kpis.presenzeDeltaPct)} |`);
-  lines.push(`| Biglietto medio | ${formatEur(kpis.avgTicket)} | ${formatSignedEur(kpis.avgTicketDeltaEur)} |`);
+  lines.push(
+    `| Incasso ${scopeLabel} | ${formatEur(kpis.totalIncasso, isTop50)} | ${formatSignedPct(kpis.incassoDeltaPct)} |`
+  );
+  lines.push(
+    `| Presenze ${scopeLabel} | ${formatInt(kpis.totalPresenze)} | ${formatSignedPct(kpis.presenzeDeltaPct)} |`
+  );
+  lines.push(
+    `| Biglietto medio | ${formatEur(kpis.avgTicket)} | ${formatSignedEur(kpis.avgTicketDeltaEur)} |`
+  );
   if (isTop50 && kpis.totalCinemas > 0) {
     lines.push(`| Sale monitorate (somma presenze film) | ${formatInt(kpis.totalCinemas)} | — |`);
   }
-  lines.push(`| Quota cinema italiano (ITA + COP) | ${formatPct(italianShare.incassoPct)} (${italianShare.filmCount} film) | — |`);
+  lines.push(
+    `| Quota cinema italiano (ITA + COP) | ${formatPct(italianShare.incassoPct)} (${italianShare.filmCount} film) | — |`
+  );
   lines.push(`| Concentrazione Top 3 | ${formatPct(kpis.top3IncassoShare)} | — |`);
   lines.push('');
   lines.push('## Sintesi editoriale');
@@ -250,21 +286,27 @@ export function reportToMarkdown(analysis, report) {
   lines.push('');
   const hideCompareCols = !isTop50 && Boolean(meta.isLongPeriod);
   if (isTop50) {
-    lines.push('| # | Var. | Titolo | Naz. | Distribuzione | Sale | Media/sala | Incasso | Δ% | Presenze | Cumulativo |');
+    lines.push(
+      '| # | Var. | Titolo | Naz. | Distribuzione | Sale | Media/sala | Incasso | Δ% | Presenze | Cumulativo |'
+    );
     lines.push('| ---: | :---: | --- | :---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
   } else if (hideCompareCols) {
-    lines.push('| # | Titolo | Naz. | Distribuzione | Incasso | Presenze | Bigl. medio | Cumulativo totale |');
+    lines.push(
+      '| # | Titolo | Naz. | Distribuzione | Incasso | Presenze | Bigl. medio | Cumulativo totale |'
+    );
     lines.push('| ---: | --- | :---: | --- | ---: | ---: | ---: | ---: |');
   } else {
-    lines.push('| # | Var. | Titolo | Naz. | Distribuzione | Incasso | Δ% | Presenze | Bigl. medio | Cumulativo totale |');
+    lines.push(
+      '| # | Var. | Titolo | Naz. | Distribuzione | Incasso | Δ% | Presenze | Bigl. medio | Cumulativo totale |'
+    );
     lines.push('| ---: | :---: | --- | :---: | --- | ---: | ---: | ---: | ---: | ---: |');
   }
 
   for (const f of films) {
     let varStr = '—';
     if (f.isNewEntry) varStr = 'NEW';
-    else if (f.rankDelta > 0) varStr = `▲${f.rankDelta}`;
-    else if (f.rankDelta < 0) varStr = `▼${Math.abs(f.rankDelta)}`;
+    else if (f.rankDelta !== null && f.rankDelta > 0) varStr = `▲${f.rankDelta}`;
+    else if (f.rankDelta !== null && f.rankDelta < 0) varStr = `▼${Math.abs(f.rankDelta)}`;
     else if (f.rankDelta === 0) varStr = '=';
 
     if (isTop50) {
@@ -288,7 +330,9 @@ export function reportToMarkdown(analysis, report) {
   lines.push('| Distributore | Film | Incasso | Quota % |');
   lines.push('| --- | ---: | ---: | ---: |');
   for (const d of byDistributor) {
-    lines.push(`| ${d.name} | ${d.filmCount} | ${formatEur(d.incasso, isTop50)} | ${formatPct(d.sharePct)} |`);
+    lines.push(
+      `| ${d.name} | ${d.filmCount} | ${formatEur(d.incasso, isTop50)} | ${formatPct(d.sharePct)} |`
+    );
   }
   lines.push('');
   if (isTop50) {
@@ -306,7 +350,7 @@ export function reportToMarkdown(analysis, report) {
 /**
  * Export enriched films as UTF-8 BOM CSV for Excel/Numbers.
  */
-export function filmsToCsv(analysis) {
+export function filmsToCsv(analysis: BoxOfficeAnalysis): string {
   const isTop50 = analysis.meta.mode === 'top50';
   const headers = [
     'Posizione',
@@ -325,7 +369,7 @@ export function filmsToCsv(analysis) {
     'Presenze Totali'
   ];
 
-  const escapeCsv = (val) => {
+  const escapeCsv = (val: string | number | null | undefined): string => {
     const s = String(val ?? '');
     if (s.includes('"') || s.includes(',') || s.includes('\n')) {
       return `"${s.replace(/"/g, '""')}"`;

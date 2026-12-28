@@ -1,11 +1,22 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
 const UPSTREAM_BASE = 'https://v3.sg.media-imdb.com/suggestion/x';
 
-function setCorsHeaders(res) {
+export interface ApiRequest extends IncomingMessage {
+  query?: Record<string, string | string[] | undefined>;
+}
+
+function setCorsHeaders(res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
 }
 
-function sendJson(res, statusCode, body, extraHeaders = {}) {
+function sendJson(
+  res: ServerResponse,
+  statusCode: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {}
+): void {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   setCorsHeaders(res);
   for (const [key, value] of Object.entries(extraHeaders)) {
@@ -15,7 +26,7 @@ function sendJson(res, statusCode, body, extraHeaders = {}) {
   res.end(JSON.stringify(body));
 }
 
-export default async function handler(req, res) {
+export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
   if (req.method === 'OPTIONS') {
     setCorsHeaders(res);
     res.statusCode = 204;
@@ -65,7 +76,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const data = await upstream.json();
+    const data: unknown = await upstream.json();
     if (!data || typeof data !== 'object') {
       sendJson(res, 502, { d: [], error: 'Upstream fetch failed' }, { 'Cache-Control': 'no-store' });
       return;

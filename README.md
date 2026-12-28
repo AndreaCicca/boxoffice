@@ -7,6 +7,7 @@
 Dashboard web e generatore CLI di report sul Box Office italiano: dati live **Cinetel (Top 10)** e archivio storico **Top 50 Weekend** estratto dai PDF ufficiali di **Cinecittà News**.
 
 [![Sync Top 50](https://github.com/AndreaCicca/boxoffice/actions/workflows/sync-top50.yml/badge.svg)](https://github.com/AndreaCicca/boxoffice/actions/workflows/sync-top50.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
 ![Chart.js](https://img.shields.io/badge/Chart.js-4-FF6384?logo=chartdotjs&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)
@@ -48,7 +49,7 @@ Per i dettagli sugli endpoint Cinetel interrogati dall'app consulta [docs/CINETE
 │   ├── sync-cinetel-db.yml     # Sync giornaliero storico Cinetel + Release SQLite/CSV
 │   └── sync-top50.yml          # Sync settimanale Top 50 su runner macOS
 ├── api/
-│   └── imdb-suggest.js         # Serverless proxy per ricerca locandine IMDb
+│   └── imdb-suggest.ts         # Serverless proxy per ricerca locandine IMDb
 ├── data/cinetel/               # Archivio JSON partizionato (daily/, snapshots/, state.json)
 ├── docs/
 │   └── CINETEL_API.md          # Documentazione endpoint Cinetel
@@ -56,18 +57,20 @@ Per i dettagli sugli endpoint Cinetel interrogati dall'app consulta [docs/CINETE
 │   ├── cinetel/                # Catalogo pubblico film (films.json) e meta.json
 │   └── top50/                  # Archivio JSON statico Top 50 Weekend + index.json
 ├── scripts/
-│   ├── build-cinetel-sqlite.mjs # Costruisce SQLite, CSV e release notes (node:sqlite)
-│   ├── generate-report.mjs     # Generatore report CLI (Markdown)
+│   ├── build-cinetel-sqlite.ts # Costruisce SQLite, CSV e release notes (node:sqlite)
+│   ├── generate-report.ts      # Generatore report CLI (Markdown)
 │   ├── ocr-pdf.swift           # Estrattore OCR nativo (Apple Vision)
-│   ├── sync-cinecitta-top50.mjs
-│   └── sync-cinetel-db.mjs     # Sync incrementale, backfill 1994–oggi e refresh date ancora
+│   ├── sync-cinecitta-top50.ts
+│   └── sync-cinetel-db.ts      # Sync incrementale, backfill 1994–oggi e refresh date ancora
 ├── src/
-│   ├── components/charts.js    # Grafici Chart.js
+│   ├── components/charts.ts    # Grafici Chart.js
 │   ├── lib/                    # Client API, analytics, color extractor, poster & report
 │   ├── styles/main.css         # Stili editoriali, dark mode e variabili tipografiche
-│   └── main.js                 # Entry point applicativo
+│   ├── types/boxoffice.ts      # Tipi TypeScript condivisi
+│   └── main.ts                 # Entry point applicativo
 ├── index.html
-└── vite.config.js
+├── tsconfig.json
+└── vite.config.ts
 ```
 
 </details>
@@ -98,7 +101,8 @@ Apri `http://localhost:5173`.
 | Comando | Descrizione |
 | --- | --- |
 | `npm run dev` | Avvia il server di sviluppo Vite (porta `5173`) con proxy IMDb integrato |
-| `npm run build` | Genera la build di produzione in `dist/` |
+| `npm run typecheck` | Esegue il controllo dei tipi TypeScript (`tsc --noEmit`) |
+| `npm run build` | Esegue il typecheck e genera la build di produzione in `dist/` |
 | `npm run preview` | Anteprima locale della build di produzione |
 | `npm run report` | Genera un report testuale/Markdown da terminale |
 | `npm run sync:top50` | Scarica e analizza i nuovi PDF Top 50 di Cinecittà News *(macOS)* |
@@ -169,6 +173,6 @@ Per bug o proposte di nuove funzionalità, apri una [Issue](https://github.com/A
 
 - Dati giornalieri live: **Cinetel** (vedi [docs/CINETEL_API.md](docs/CINETEL_API.md)).
 - Dati Top 50 Weekend: PDF pubblici di **Cinecittà News**.
-- Locandine: endpoint pubblico di suggerimenti **IMDb** proxato via `api/imdb-suggest.js`.
+- Locandine: endpoint pubblico di suggerimenti **IMDb** proxato via `api/imdb-suggest.ts`.
 
 *Progetto indipendente a scopo informativo/editoriale, non affiliato a Cinetel né a Cinecittà News.*

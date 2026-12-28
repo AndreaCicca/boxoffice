@@ -11,10 +11,20 @@ import {
   LinearScale,
   Tooltip,
   Legend,
-  Filler
+  Filler,
+  type ChartConfiguration
 } from 'chart.js';
-import { formatEur, formatInt, formatPct } from '../lib/analytics.js';
-import { formatItalianDayShort } from '../lib/dates.js';
+import type {
+  AnalyzedFilm,
+  CountrySummary,
+  DailyChartMode,
+  DailySeriesPoint,
+  DistributorSummary,
+  FilmDailyHistoryPoint,
+  TopChartMetric
+} from '../types/boxoffice.ts';
+import { formatEur, formatInt, formatPct } from '../lib/analytics.ts';
+import { formatItalianDayShort } from '../lib/dates.ts';
 
 Chart.register(
   BarController,
@@ -60,7 +70,31 @@ const EDITORIAL_PALETTE_DARK = [
   '#4F4B45'
 ];
 
-function getChartTheme() {
+interface ChartTheme {
+  isDark: boolean;
+  ink: string;
+  inkSecondary: string;
+  grid: string;
+  paper: string;
+  vermilion: string;
+  vermilionRgba: (a: number) => string;
+  bronze: string;
+  barMain: string;
+  barMarket: string;
+  top3: string[];
+  palette: string[];
+  tooltip: {
+    backgroundColor: string;
+    titleColor: string;
+    bodyColor: string;
+    borderColor: string;
+    borderWidth: number;
+    cornerRadius: number;
+    padding: number;
+  };
+}
+
+function getChartTheme(): ChartTheme {
   const isDark =
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
 
@@ -115,13 +149,17 @@ function getChartTheme() {
   };
 }
 
-function truncate(str, max = 28) {
+function truncate(str: string, max = 28): string {
   return str.length > max ? `${str.slice(0, max - 1)}…` : str;
 }
 
-const instances = new Map();
+const instances = new Map<string, Chart>();
 
-function upsertChart(id, canvas, config) {
+function upsertChart(
+  id: string,
+  canvas: HTMLCanvasElement,
+  config: ChartConfiguration
+): Chart {
   Chart.defaults.color = getChartTheme().inkSecondary;
   const existing = instances.get(id);
   if (existing) {
@@ -132,7 +170,11 @@ function upsertChart(id, canvas, config) {
   return chart;
 }
 
-export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
+export function renderTopFilmsChart(
+  canvas: HTMLCanvasElement,
+  films: AnalyzedFilm[],
+  metric: TopChartMetric = 'incasso'
+): void {
   const sorted = [...films]
     .sort((a, b) => {
       if (metric === 'presenze') return b.presenze - a.presenze;
@@ -156,7 +198,7 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
   const leadColor = metric === 'allIncasso' ? theme.bronze : theme.vermilion;
   const barColors = sorted.map((_, idx) => (idx === 0 ? leadColor : theme.barMain));
 
-  upsertChart('topFilms', canvas, {
+  const config: ChartConfiguration<'bar', number[], string> = {
     type: 'bar',
     data: {
       labels,
@@ -179,7 +221,7 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
           ...theme.tooltip,
           callbacks: {
             label(ctx) {
-              const v = ctx.parsed.x;
+              const v = ctx.parsed.x ?? 0;
               if (metric === 'presenze') return ` ${formatInt(v)} spettatori`;
               if (metric === 'avgPerCinema') return ` ${formatEur(v, true)} / sala`;
               return ` ${formatEur(v)}`;
@@ -194,25 +236,33 @@ export function renderTopFilmsChart(canvas, films, metric = 'incasso') {
           ticks: {
             color: theme.inkSecondary,
             callback(val) {
-              if (metric === 'presenze') return formatInt(val);
-              if (metric === 'avgTicket') return `€${Number(val).toFixed(0)}`;
-              if (val >= 1000000) return `€${(val / 1000000).toFixed(1)}M`;
-              if (val >= 1000) return `€${(val / 1000).toFixed(0)}k`;
-              return `€${val}`;
+              const num = Number(val);
+              if (metric === 'presenze') return formatInt(num);
+              if (metric === 'avgTicket') return `€${num.toFixed(0)}`;
+              if (num >= 1000000) return `€${(num / 1000000).toFixed(1)}M`;
+              if (num >= 1000) return `€${(num / 1000).toFixed(0)}k`;
+              return `€${num}`;
             }
           }
         },
         y: {
           grid: { display: false },
           border: { display: false },
-          ticks: { color: theme.ink, font: { size: 11, weight: '500' } }
+          ticks: { color: theme.ink, font: { size: 11, weight: 500 } }
         }
       }
     }
-  });
+  };
+
+  upsertChart('topFilms', canvas, config as ChartConfiguration);
 }
 
-export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market') {
+export function renderDailyTrendChart(
+  canvas: HTMLCanvasElement,
+  dailySeries: DailySeriesPoint[],
+  films: AnalyzedFilm[],
+  mode: DailyChartMode = 'market'
+): void {
   const theme = getChartTheme();
   const labels = dailySeries.map((d) => d.label || formatItalianDayShort(d.date, true));
 
@@ -220,9 +270,9 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
     const top3 = films.slice(0, 3);
     const top3Colors = theme.top3;
     const datasets = top3.map((film, idx) => ({
-      type: 'line',
+      type: 'line' as const,
       label: truncate(film.titolo, 24),
-      data: dailySeries.map((day) => {
+      data: dailySeries.map((day): number | null => {
         if (day.missing) return null;
         const hit = day.items.find(
           (x) => x.progFilm === film.progFilm || x.titolo === film.titolo
@@ -237,7 +287,7 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
       borderWidth: 2.2
     }));
 
-    upsertChart('dailyTrend', canvas, {
+    const config: ChartConfiguration<'line', (number | null)[], string> = {
       type: 'line',
       data: { labels, datasets },
       options: {
@@ -269,16 +319,21 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
             border: { display: false },
             ticks: {
               color: theme.inkSecondary,
-              callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
+              callback(val) {
+                const v = Number(val);
+                return v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`;
+              }
             }
           }
         }
       }
-    });
+    };
+
+    upsertChart('dailyTrend', canvas, config as ChartConfiguration);
     return;
   }
 
-  upsertChart('dailyTrend', canvas, {
+  const mixedConfig: ChartConfiguration<'bar' | 'line', (number | null)[], string> = {
     type: 'bar',
     data: {
       labels,
@@ -336,7 +391,10 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           border: { display: false },
           ticks: {
             color: theme.inkSecondary,
-            callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
+            callback(val) {
+              const v = Number(val);
+              return v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`;
+            }
           }
         },
         y1: {
@@ -345,18 +403,25 @@ export function renderDailyTrendChart(canvas, dailySeries, films, mode = 'market
           border: { display: false },
           ticks: {
             color: theme.inkSecondary,
-            callback: (v) => formatInt(v)
+            callback(val) {
+              return formatInt(Number(val));
+            }
           }
         }
       }
     }
-  });
+  };
+
+  upsertChart('dailyTrend', canvas, mixedConfig as ChartConfiguration);
 }
 
-export function renderDistributorsChart(canvas, byDistributor) {
+export function renderDistributorsChart(
+  canvas: HTMLCanvasElement,
+  byDistributor: DistributorSummary[]
+): void {
   const theme = getChartTheme();
   const top = byDistributor.slice(0, 8);
-  upsertChart('distributors', canvas, {
+  const config: ChartConfiguration<'bar', number[], string> = {
     type: 'bar',
     data: {
       labels: top.map((d) => truncate(d.name, 22)),
@@ -391,22 +456,30 @@ export function renderDistributorsChart(canvas, byDistributor) {
           border: { display: false },
           ticks: {
             color: theme.inkSecondary,
-            callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
+            callback(val) {
+              const v = Number(val);
+              return v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`;
+            }
           }
         },
         y: {
           grid: { display: false },
           border: { display: false },
-          ticks: { color: theme.ink, font: { size: 11, weight: '500' } }
+          ticks: { color: theme.ink, font: { size: 11, weight: 500 } }
         }
       }
     }
-  });
+  };
+
+  upsertChart('distributors', canvas, config as ChartConfiguration);
 }
 
-export function renderCountriesChart(canvas, byCountry) {
+export function renderCountriesChart(
+  canvas: HTMLCanvasElement,
+  byCountry: CountrySummary[]
+): void {
   const theme = getChartTheme();
-  upsertChart('countries', canvas, {
+  const config: ChartConfiguration<'doughnut', number[], string> = {
     type: 'doughnut',
     data: {
       labels: byCountry.map((c) => `${c.label} (${c.code})`),
@@ -439,10 +512,12 @@ export function renderCountriesChart(canvas, byCountry) {
         }
       }
     }
-  });
+  };
+
+  upsertChart('countries', canvas, config as ChartConfiguration);
 }
 
-function hexToRgba(hex, alpha, fallbackRgba) {
+function hexToRgba(hex: string, alpha: number, fallbackRgba?: string): string {
   if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) {
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
@@ -452,13 +527,17 @@ function hexToRgba(hex, alpha, fallbackRgba) {
   return fallbackRgba || `rgba(196, 55, 35, ${alpha})`;
 }
 
-export function renderDrawerFilmChart(canvas, dailyHistory, accentColor) {
+export function renderDrawerFilmChart(
+  canvas: HTMLCanvasElement,
+  dailyHistory: FilmDailyHistoryPoint[],
+  accentColor?: string
+): void {
   const theme = getChartTheme();
   const strokeColor =
     typeof accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(accentColor)
       ? accentColor
       : theme.vermilion;
-  upsertChart('drawerFilm', canvas, {
+  const config: ChartConfiguration<'line', number[], string> = {
     type: 'line',
     data: {
       labels: dailyHistory.map((d) => d.label || formatItalianDayShort(d.date, true)),
@@ -468,7 +547,11 @@ export function renderDrawerFilmChart(canvas, dailyHistory, accentColor) {
           data: dailyHistory.map((d) => d.incasso),
           borderColor: strokeColor,
           pointBackgroundColor: strokeColor,
-          backgroundColor: hexToRgba(strokeColor, theme.isDark ? 0.2 : 0.14, theme.vermilionRgba(0.14)),
+          backgroundColor: hexToRgba(
+            strokeColor,
+            theme.isDark ? 0.2 : 0.14,
+            theme.vermilionRgba(0.14)
+          ),
           fill: true,
           tension: 0.28,
           pointRadius: 3.5,
@@ -503,10 +586,15 @@ export function renderDrawerFilmChart(canvas, dailyHistory, accentColor) {
           border: { display: false },
           ticks: {
             color: theme.inkSecondary,
-            callback: (v) => (v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`)
+            callback(val) {
+              const v = Number(val);
+              return v >= 1000 ? `€${(v / 1000).toFixed(0)}k` : `€${v}`;
+            }
           }
         }
       }
     }
-  });
+  };
+
+  upsertChart('drawerFilm', canvas, config as ChartConfiguration);
 }

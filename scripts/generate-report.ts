@@ -1,25 +1,29 @@
 import { writeFileSync } from 'node:fs';
 import {
   addDays,
-  diffDays,
   enumerateDates,
   getMaxAvailableBoxOfficeDate,
   getPreviousPeriod,
   isValidIsoDate
-} from '../src/lib/dates.js';
+} from '../src/lib/dates.ts';
 import {
-  buildBoxOfficeUrl,
   fetchBoxOffice,
   fetchConfiguration,
   fetchDailySeries,
   findLatestAvailableDate
-} from '../src/lib/cinetelApi.js';
-import { analyzeBoxOffice } from '../src/lib/analytics.js';
-import { generateReport, reportToMarkdown } from '../src/lib/reportGenerator.js';
+} from '../src/lib/cinetelApi.ts';
+import { analyzeBoxOffice } from '../src/lib/analytics.ts';
+import { generateReport, reportToMarkdown } from '../src/lib/reportGenerator.ts';
 
-function parseArgs(argv) {
-  const positional = [];
-  let outPath = null;
+interface ParsedArgs {
+  positional: string[];
+  outPath: string | null;
+  singleDay: boolean;
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  const positional: string[] = [];
+  let outPath: string | null = null;
   let singleDay = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -37,11 +41,11 @@ function parseArgs(argv) {
   return { positional, outPath, singleDay };
 }
 
-async function main() {
+async function main(): Promise<void> {
   const { positional, outPath, singleDay } = parseArgs(process.argv.slice(2));
 
-  let from;
-  let to;
+  let from: string;
+  let to: string;
 
   if (positional.length >= 2) {
     [from, to] = positional;
@@ -79,8 +83,6 @@ async function main() {
   }
 
   const { prevFrom, prevTo, daysCount } = getPreviousPeriod(from, to);
-  const apiUrl = buildBoxOfficeUrl(from, to, false);
-
   const dailyDates = daysCount <= 14 ? enumerateDates(from, to) : [];
 
   const [current, previous, dailySeries] = await Promise.all([
@@ -96,8 +98,7 @@ async function main() {
     from,
     to,
     prevFrom,
-    prevTo,
-    apiUrl
+    prevTo
   });
 
   const report = generateReport(analysis);
@@ -111,7 +112,8 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`Errore generazione report: ${err.message}`);
+main().catch((err: unknown) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`Errore generazione report: ${msg}`);
   process.exit(1);
 });

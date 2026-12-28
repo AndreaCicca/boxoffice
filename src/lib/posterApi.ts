@@ -1,4 +1,11 @@
-import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.js';
+import type {
+  FilmVisual,
+  ItalianPosterCandidates,
+  ItalianPosterEntry,
+  ItalianPosterIndex,
+  VisualFilmInput
+} from '../types/boxoffice.ts';
+import { extractPaletteFromImage, fallbackPaletteForTitle } from './colorExtractor.ts';
 
 const CACHE_PREFIX = 'bo_posters_v7:';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -6,13 +13,56 @@ const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const PROXY_ENDPOINT = '/api/imdb-suggest';
 const IT_POSTERS_ENDPOINT = './data/mymovies/posters.json';
 
-const memoryCache = new Map();
-const jsonpInFlight = new Map();
-let proxyStatus = 'unknown';
-let italianIndexPromise = null;
-let italianIndexCache = null;
+interface ImdbSuggestImage {
+  imageUrl?: string;
+}
 
-function normalizeTitleForItalianLookup(raw) {
+interface ImdbSuggestItem {
+  id?: string;
+  qid?: string;
+  y?: number | string;
+  i?: ImdbSuggestImage | string[];
+}
+
+interface ImdbSuggestResponse {
+  d?: ImdbSuggestItem[];
+}
+
+type ImdbJsonpWindow = Window &
+  Record<string, ((payload?: ImdbSuggestResponse) => void) | undefined>;
+
+interface CacheEntry {
+  ts: number;
+  ttl?: number;
+  value: FilmVisual;
+}
+
+export interface ResolveFilmVisualOptions {
+  signal?: AbortSignal;
+  includeImdbIfItalian?: boolean;
+  skipPalette?: boolean;
+}
+
+export interface ResolveFilmsVisualsOptions {
+  concurrency?: number;
+  onUpdate?: (film: VisualFilmInput, visual: FilmVisual, idx: number) => void;
+  signal?: AbortSignal;
+  paletteLimit?: number;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
+}
+
+const memoryCache = new Map<string, CacheEntry>();
+const jsonpInFlight = new Map<string, Promise<ImdbSuggestItem[]>>();
+let proxyStatus: 'unknown' | 'available' | 'unavailable' = 'unknown';
+let italianIndexPromise: Promise<ItalianPosterIndex> | null = null;
+let italianIndexCache: ItalianPosterIndex | null = null;
+
+function normalizeTitleForItalianLookup(raw: string): string {
   return String(raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -24,7 +74,10 @@ function normalizeTitleForItalianLookup(raw) {
     .trim();
 }
 
-export function buildMymoviesPosterCandidates(rawUrl, { preferThumb = false } = {}) {
+export function buildMymoviesPosterCandidates(
+  rawUrl: string,
+  { preferThumb = false }: { preferThumb?: boolean } = {}
+): string[] {
   if (!rawUrl) return [];
   const clean = String(rawUrl).replace(/%2F/gi, '/');
   const m = clean.match(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/[^/?#]+(\?.*)?$/i);
@@ -37,16 +90,16 @@ export function buildMymoviesPosterCandidates(rawUrl, { preferThumb = false } = 
   return [...new Set(ordered)];
 }
 
-export function preloadItalianPosterIndex() {
+export function preloadItalianPosterIndex(): Promise<ItalianPosterIndex> {
   return loadItalianPosterIndex();
 }
 
 /**
  * Synchronously return Italian poster candidates (if index is already loaded or film carries posterUrl).
- * @param {object} film
- * @returns {{ posterUrls: string[], thumbUrls: string[], mymoviesUrl: string, regia: string } | null}
  */
-export function getItalianPosterCandidatesSync(film) {
+export function getItalianPosterCandidatesSync(
+  film: VisualFilmInput
+): ItalianPosterCandidates | null {
   const itHit = lookupItalianPoster(film, italianIndexCache);
   if (!itHit?.poster) return null;
   return {
@@ -57,13 +110,16 @@ export function getItalianPosterCandidatesSync(film) {
   };
 }
 
-async function loadItalianPosterIndex() {
+async function loadItalianPosterIndex(): Promise<ItalianPosterIndex> {
   if (italianIndexCache) return italianIndexCache;
   if (!italianIndexPromise) {
     italianIndexPromise = fetch(IT_POSTERS_ENDPOINT)
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
       .then((data) => {
-        italianIndexCache = data && typeof data === 'object' ? data : { byProgFilm: {}, byTitle: {} };
+        italianIndexCache =
+          data && typeof data === 'object'
+            ? (data as ItalianPosterIndex)
+            : { byProgFilm: {}, byTitle: {} };
         return italianIndexCache;
       })
       .catch(() => {
@@ -74,7 +130,10 @@ async function loadItalianPosterIndex() {
   return italianIndexPromise;
 }
 
-function lookupItalianPoster(film, index) {
+function lookupItalianPoster(
+  film: VisualFilmInput,
+  index: ItalianPosterIndex | null
+): ItalianPosterEntry | null {
   // Direct MYmovies poster URL (e.g. when browsing MYmovies archive)
   if (film?.posterUrl && /^https?:\/\//i.test(film.posterUrl)) {
     return {
@@ -118,7 +177,7 @@ function lookupItalianPoster(film, index) {
   return null;
 }
 
-function normalizeKey(film) {
+function normalizeKey(film: VisualFilmInput): string {
   const title = String(film.titolo || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
@@ -127,7 +186,7 @@ function normalizeKey(film) {
   return `${title}|${year}`;
 }
 
-function readCache(key) {
+function readCache(key: string): FilmVisual | null {
   const now = Date.now();
   const mem = memoryCache.get(key);
   if (mem && now - mem.ts < (mem.ttl ?? CACHE_TTL_MS)) {
@@ -137,9 +196,15 @@ function readCache(key) {
     try {
       const raw = localStorage.getItem(CACHE_PREFIX + key);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && now - parsed.ts < (parsed.ttl ?? CACHE_TTL_MS) && parsed.value) {
-          memoryCache.set(key, parsed);
+        const parsed = JSON.parse(raw) as Partial<CacheEntry> | null;
+        if (
+          parsed &&
+          typeof parsed.ts === 'number' &&
+          now - parsed.ts < (parsed.ttl ?? CACHE_TTL_MS) &&
+          parsed.value
+        ) {
+          const entry: CacheEntry = { ts: parsed.ts, ttl: parsed.ttl, value: parsed.value };
+          memoryCache.set(key, entry);
           return parsed.value;
         }
       }
@@ -150,10 +215,10 @@ function readCache(key) {
   return null;
 }
 
-function writeCache(key, value) {
+function writeCache(key: string, value: FilmVisual): void {
   const hasPoster = Boolean(value?.posterUrl);
   const ttl = hasPoster ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS;
-  const entry = { ts: Date.now(), ttl, value };
+  const entry: CacheEntry = { ts: Date.now(), ttl, value };
   memoryCache.set(key, entry);
 
   if (hasPoster && typeof localStorage !== 'undefined') {
@@ -165,9 +230,9 @@ function writeCache(key, value) {
   }
 }
 
-function buildQueryCandidates(rawTitle) {
-  const candidates = [];
-  const add = (q) => {
+function buildQueryCandidates(rawTitle: string): string[] {
+  const candidates: string[] = [];
+  const add = (q: string) => {
     const cleaned = q
       .replace(/[’'`]/g, "'")
       .replace(/\s+/g, ' ')
@@ -215,23 +280,22 @@ function buildQueryCandidates(rawTitle) {
   return candidates;
 }
 
-function rewriteAmazonImageUrl(url, width) {
+function rewriteAmazonImageUrl(url: string, width: number): string {
   if (!url) return '';
   if (!url.includes('m.media-amazon.com/images/')) return url;
-  return url.replace(/\._V1_[^.]*\.(jpg|jpeg|png)$/i, `._V1_QL80_UX${width}_.$1`).replace(
-    /\._V1_\.(jpg|jpeg|png)$/i,
-    `._V1_QL80_UX${width}_.$1`
-  );
+  return url
+    .replace(/\._V1_[^.]*\.(jpg|jpeg|png)$/i, `._V1_QL80_UX${width}_.$1`)
+    .replace(/\._V1_\.(jpg|jpeg|png)$/i, `._V1_QL80_UX${width}_.$1`);
 }
 
-function extractItemImageUrl(item) {
+function extractItemImageUrl(item: ImdbSuggestItem | undefined): string {
   if (!item?.i) return '';
-  if (typeof item.i.imageUrl === 'string') return item.i.imageUrl;
+  if (!Array.isArray(item.i) && typeof item.i.imageUrl === 'string') return item.i.imageUrl;
   if (Array.isArray(item.i) && typeof item.i[0] === 'string') return item.i[0];
   return '';
 }
 
-function scoreCandidate(item, targetYear) {
+function scoreCandidate(item: ImdbSuggestItem, targetYear: number): number {
   const imageUrl = extractItemImageUrl(item);
   const id = String(item?.id || '');
   if (!imageUrl || !id.startsWith('tt')) return -1000;
@@ -255,7 +319,7 @@ function scoreCandidate(item, targetYear) {
   return score;
 }
 
-function toJsonpSlug(query) {
+function toJsonpSlug(query: string): string {
   const normalized = String(query || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -268,7 +332,10 @@ function toJsonpSlug(query) {
   return slug;
 }
 
-function fetchSuggestionsViaJsonp(query, signal) {
+function fetchSuggestionsViaJsonp(
+  query: string,
+  signal?: AbortSignal
+): Promise<ImdbSuggestItem[]> {
   if (signal?.aborted) {
     return Promise.reject(new DOMException('Aborted', 'AbortError'));
   }
@@ -277,20 +344,21 @@ function fetchSuggestionsViaJsonp(query, signal) {
 
   let shared = jsonpInFlight.get(slug);
   if (!shared) {
-    shared = new Promise((resolve) => {
+    shared = new Promise<ImdbSuggestItem[]>((resolve) => {
       const cbName = `imdb$${slug}`;
+      const jsonpWin = window as unknown as ImdbJsonpWindow;
       const script = document.createElement('script');
       let settled = false;
 
-      const finish = (items) => {
+      const finish = (items: ImdbSuggestItem[]) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (window[cbName]) {
+        if (jsonpWin[cbName]) {
           try {
-            delete window[cbName];
+            delete jsonpWin[cbName];
           } catch {
-            window[cbName] = undefined;
+            jsonpWin[cbName] = undefined;
           }
         }
         script.remove();
@@ -299,7 +367,7 @@ function fetchSuggestionsViaJsonp(query, signal) {
       };
 
       const timer = setTimeout(() => finish([]), 6000);
-      window[cbName] = (payload) => {
+      jsonpWin[cbName] = (payload) => {
         finish(Array.isArray(payload?.d) ? payload.d : []);
       };
       script.async = true;
@@ -312,7 +380,7 @@ function fetchSuggestionsViaJsonp(query, signal) {
 
   if (!signal) return shared;
 
-  return new Promise((resolve, reject) => {
+  return new Promise<ImdbSuggestItem[]>((resolve, reject) => {
     const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
     signal.addEventListener('abort', onAbort, { once: true });
     shared.then(
@@ -328,7 +396,10 @@ function fetchSuggestionsViaJsonp(query, signal) {
   });
 }
 
-async function fetchSuggestionsViaProxy(query, signal) {
+async function fetchSuggestionsViaProxy(
+  query: string,
+  signal?: AbortSignal
+): Promise<ImdbSuggestItem[] | null> {
   try {
     const res = await fetch(`${PROXY_ENDPOINT}?q=${encodeURIComponent(query)}`, {
       headers: { Accept: 'application/json' },
@@ -341,10 +412,10 @@ async function fetchSuggestionsViaProxy(query, signal) {
     }
     proxyStatus = 'available';
     if (!res.ok) return [];
-    const data = await res.json();
+    const data = (await res.json()) as ImdbSuggestResponse | null;
     return Array.isArray(data?.d) ? data.d : [];
   } catch (err) {
-    if (err.name === 'AbortError') throw err;
+    if (isAbortError(err)) throw err;
     if (proxyStatus === 'unknown') {
       proxyStatus = 'unavailable';
       return null;
@@ -353,7 +424,7 @@ async function fetchSuggestionsViaProxy(query, signal) {
   }
 }
 
-async function fetchSuggestions(query, signal) {
+async function fetchSuggestions(query: string, signal?: AbortSignal): Promise<ImdbSuggestItem[]> {
   if (proxyStatus !== 'unavailable') {
     const viaProxy = await fetchSuggestionsViaProxy(query, signal);
     if (viaProxy !== null) return viaProxy;
@@ -364,11 +435,11 @@ async function fetchSuggestions(query, signal) {
   return [];
 }
 
-async function lookupPosterUrl(film, signal) {
+async function lookupPosterUrl(film: VisualFilmInput, signal?: AbortSignal): Promise<string | null> {
   const queries = buildQueryCandidates(film.titolo || '');
   const releaseYear = film.releaseIso ? Number(film.releaseIso.slice(0, 4)) : 2026;
   const targetYear = releaseYear >= 1900 ? releaseYear : 2026;
-  const triedSlugs = new Set();
+  const triedSlugs = new Set<string>();
 
   for (const q of queries) {
     const slug = toJsonpSlug(q);
@@ -399,13 +470,11 @@ async function lookupPosterUrl(film, signal) {
  * Resolve poster URLs and extracted color palette for a single film.
  * Prefers official Italian MYmovies posters when available, and optionally resolves IMDb poster too.
  * Never runs canvas CORS palette extraction on pad.mymovies.it (CloudFront caches without ACAO).
- * @param {object} film
- * @param {{ signal?: AbortSignal, includeImdbIfItalian?: boolean, skipPalette?: boolean }} options
  */
 export async function resolveFilmVisual(
-  film,
-  { signal, includeImdbIfItalian = false, skipPalette = false } = {}
-) {
+  film: VisualFilmInput,
+  { signal, includeImdbIfItalian = false, skipPalette = false }: ResolveFilmVisualOptions = {}
+): Promise<FilmVisual> {
   const key = normalizeKey(film);
   const cached = readCache(key);
   if (cached && (!includeImdbIfItalian || cached.imdbChecked)) {
@@ -432,7 +501,7 @@ export async function resolveFilmVisual(
         const rawImdb = await lookupPosterUrl(film, signal);
         imdbPosterUrl = rawImdb ? rewriteAmazonImageUrl(rawImdb, 360) : '';
       } catch (err) {
-        if (err.name === 'AbortError') throw err;
+        if (isAbortError(err)) throw err;
       }
       imdbChecked = true;
     }
@@ -443,7 +512,7 @@ export async function resolveFilmVisual(
 
     const palette = cached?.palette || fallbackPaletteForTitle(film.titolo);
 
-    const result = {
+    const result: FilmVisual = {
       posterUrl: itPosterUrl,
       thumbUrl: itThumbUrl,
       fallbackPosterUrl: posterCandidates[1] || '',
@@ -462,11 +531,11 @@ export async function resolveFilmVisual(
     return result;
   }
 
-  let rawImageUrl = null;
+  let rawImageUrl: string | null = null;
   try {
     rawImageUrl = await lookupPosterUrl(film, signal);
   } catch (err) {
-    if (err.name === 'AbortError') throw err;
+    if (isAbortError(err)) throw err;
   }
 
   if (signal?.aborted) {
@@ -482,7 +551,7 @@ export async function resolveFilmVisual(
       ? await extractPaletteFromImage(sampleUrl, film.titolo)
       : fallbackPaletteForTitle(film.titolo);
 
-  const result = {
+  const result: FilmVisual = {
     posterUrl,
     thumbUrl,
     fallbackPosterUrl: '',
@@ -506,13 +575,13 @@ export async function resolveFilmVisual(
  * prioritizing Top 3 first so atmospheric washes appear immediately.
  */
 export async function resolveFilmsVisuals(
-  films,
-  { concurrency = 6, onUpdate, signal, paletteLimit = 3 } = {}
-) {
+  films: VisualFilmInput[],
+  { concurrency = 6, onUpdate, signal, paletteLimit = 3 }: ResolveFilmsVisualsOptions = {}
+): Promise<void> {
   if (!films.length) return;
   let cursor = 0;
 
-  async function worker() {
+  async function worker(): Promise<void> {
     while (cursor < films.length) {
       if (signal?.aborted) return;
       const idx = cursor;
@@ -526,10 +595,24 @@ export async function resolveFilmsVisuals(
         if (signal?.aborted) return;
         onUpdate?.(film, visual, idx);
       } catch (err) {
-        if (err.name === 'AbortError') return;
+        if (isAbortError(err)) return;
         onUpdate?.(
           film,
-          { posterUrl: '', thumbUrl: '', fallbackUrls: [], thumbFallbackUrls: [], palette: fallbackPaletteForTitle(film.titolo) },
+          {
+            posterUrl: '',
+            thumbUrl: '',
+            fallbackPosterUrl: '',
+            fallbackUrls: [],
+            thumbFallbackUrls: [],
+            itPosterUrl: '',
+            itThumbUrl: '',
+            imdbPosterUrl: '',
+            imdbChecked: true,
+            mymoviesUrl: '',
+            regia: film.regia || '',
+            source: 'imdb',
+            palette: fallbackPaletteForTitle(film.titolo)
+          },
           idx
         );
       }

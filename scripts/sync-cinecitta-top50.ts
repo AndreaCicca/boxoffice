@@ -15,7 +15,7 @@ const MEDIA_API =
 const OUT_DIR = join(process.cwd(), 'public', 'data', 'top50');
 const INDEX_PATH = join(OUT_DIR, 'index.json');
 
-const EN_MONTHS = {
+const EN_MONTHS: Record<string, string> = {
   january: '01',
   february: '02',
   march: '03',
@@ -37,10 +37,106 @@ const KNOWN_COUNTRIES = new Set([
   'HKG', 'TWN', 'FIN', 'ISL', 'ROU', 'BGR', 'RUS', 'UKR', 'THA'
 ]);
 
-function parseArgs(argv) {
+interface ParsedArgs {
+  limit: number;
+  force: boolean;
+  urls: string[];
+}
+
+interface OcrBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+}
+
+interface OcrRow {
+  pos?: string;
+  prevPos?: string;
+  titolo?: string;
+  distNat?: string;
+  weeksLabel?: string;
+  colA?: string;
+  colB?: string;
+  pctChange?: string;
+  cinemas?: string;
+  avgPerCinema?: string;
+  prevCinemas?: string;
+  cinemaDelta?: string;
+  prevColA?: string;
+  prevColB?: string;
+  allColA?: string;
+  allColB?: string;
+  releaseDate?: string;
+}
+
+interface OcrDoc {
+  header?: OcrBox[];
+  rows?: OcrRow[];
+}
+
+interface HeaderLayout {
+  from: string;
+  to: string;
+  admissionsFirst: boolean;
+}
+
+interface Top50Film {
+  progFilm: number;
+  pos: number;
+  prevPos: number | null;
+  titolo: string;
+  distribuzione: string;
+  nazione: string;
+  weeksLabel: string;
+  incasso: number;
+  presenze: number;
+  pctChange: number | null;
+  cinemas: number;
+  avgPerCinema: number;
+  prevCinemas: number | null;
+  cinemaDelta: number | null;
+  prevIncasso: number | null;
+  prevPresenze: number | null;
+  allIncasso: number;
+  allPresenze: number;
+  primaProg: string;
+  anteprima: boolean;
+}
+
+interface Top50IndexEntry {
+  id: string;
+  from: string;
+  to: string;
+  pdfUrl: string;
+  publishedDate: string;
+  filmCount: number;
+  totalIncasso: number;
+  totalPresenze: number;
+  totalCinemas: number;
+  leaderTitle: string;
+  admissionsFirst: boolean;
+}
+
+interface MediaItem {
+  source_url?: string;
+  date?: string;
+}
+
+interface PdfTarget {
+  pdfUrl: string;
+  publishedDate: string;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
   let limit = 12;
   let force = false;
-  const urls = [];
+  const urls: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--limit' && argv[i + 1]) {
@@ -55,7 +151,7 @@ function parseArgs(argv) {
   return { limit, force, urls };
 }
 
-function writeStepSummary(lines) {
+function writeStepSummary(lines: string[]): void {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
   try {
@@ -65,13 +161,13 @@ function writeStepSummary(lines) {
   }
 }
 
-function loadExistingIndex() {
+function loadExistingIndex(): Top50IndexEntry[] {
   if (!existsSync(INDEX_PATH)) return [];
   try {
-    const raw = JSON.parse(readFileSync(INDEX_PATH, 'utf8'));
+    const raw: unknown = JSON.parse(readFileSync(INDEX_PATH, 'utf8'));
     if (!Array.isArray(raw)) return [];
     // Keep only entries whose JSON file actually exists and looks valid
-    return raw.filter((entry) => {
+    return (raw as Top50IndexEntry[]).filter((entry) => {
       if (!entry?.id) return false;
       const jsonPath = join(OUT_DIR, `${entry.id}.json`);
       if (!existsSync(jsonPath)) return false;
@@ -82,7 +178,7 @@ function loadExistingIndex() {
   }
 }
 
-function getLastCompletedWeekendTo(now = new Date()) {
+function getLastCompletedWeekendTo(now: Date = new Date()): string {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
   const day = d.getDay(); // 0=Sun, 1=Mon, ...
   const deltaToLastSun = day === 0 ? -7 : -day;
@@ -93,7 +189,7 @@ function getLastCompletedWeekendTo(now = new Date()) {
   return `${y}-${m}-${dd}`;
 }
 
-function detectHeaderLayout(headerBoxes) {
+function detectHeaderLayout(headerBoxes: OcrBox[]): HeaderLayout | null {
   const headerTexts = headerBoxes
     .filter((b) => b.y + b.h / 2 > 0.87)
     .map((b) => b.text)
@@ -132,7 +228,7 @@ function detectHeaderLayout(headerBoxes) {
   };
 }
 
-function parseNumericToken(raw) {
+function parseNumericToken(raw: string | undefined): number | null {
   if (!raw) return null;
   const s = String(raw).trim().replace(/[°*'"`~]+/g, '');
   const negative = s.startsWith('-');
@@ -142,7 +238,7 @@ function parseNumericToken(raw) {
   return negative ? -val : val;
 }
 
-function parseSignedInt(raw) {
+function parseSignedInt(raw: string | undefined): number | null {
   if (!raw) return null;
   const s = String(raw).trim().replace(/\s+/g, '');
   const match = s.match(/-?\d[\d.]*/);
@@ -153,7 +249,7 @@ function parseSignedInt(raw) {
   return neg ? -n : n;
 }
 
-function parseDistAndCountry(raw) {
+function parseDistAndCountry(raw: string | undefined): { distribuzione: string; nazione: string } {
   const combined = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!combined) return { distribuzione: 'N/D', nazione: 'N/D' };
 
@@ -171,7 +267,7 @@ function parseDistAndCountry(raw) {
   };
 }
 
-function parseReleaseDate(raw) {
+function parseReleaseDate(raw: string | undefined): { primaProg: string; anteprima: boolean } {
   if (!raw) return { primaProg: '', anteprima: false };
   const upper = raw.toUpperCase();
   if (upper.includes('PREMIERE')) {
@@ -185,7 +281,7 @@ function parseReleaseDate(raw) {
   };
 }
 
-function buildFilms(rawRows, layout) {
+function buildFilms(rawRows: OcrRow[], layout: HeaderLayout): Top50Film[] {
   return rawRows.map((row, idx) => {
     const posParsed = parseNumericToken(row.pos);
     const pos = posParsed && posParsed >= 1 && posParsed <= 55 ? posParsed : idx + 1;
@@ -264,8 +360,8 @@ function buildFilms(rawRows, layout) {
   });
 }
 
-async function fetchWithRetry(url, retries = 3) {
-  let lastErr;
+async function fetchWithRetry(url: string, retries = 3): Promise<Response> {
+  let lastErr: unknown;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
     try {
       const res = await fetch(url);
@@ -278,21 +374,23 @@ async function fetchWithRetry(url, retries = 3) {
       }
     }
   }
-  throw lastErr;
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
-async function discoverPdfs() {
+async function discoverPdfs(): Promise<PdfTarget[]> {
   const res = await fetchWithRetry(MEDIA_API);
-  const items = await res.json();
+  const items = (await res.json()) as MediaItem[];
   return items
-    .filter((m) => /\/link(-\d+)?\.pdf$/i.test(m.source_url || ''))
+    .filter((m): m is { source_url: string; date?: string } =>
+      Boolean(m.source_url && /\/link(-\d+)?\.pdf$/i.test(m.source_url))
+    )
     .map((m) => ({
       pdfUrl: m.source_url,
       publishedDate: String(m.date || '').slice(0, 10)
     }));
 }
 
-async function processPdf(entry) {
+async function processPdf(entry: PdfTarget): Promise<Top50IndexEntry> {
   const tmpFile = join(
     tmpdir(),
     `cinecitta-top50-${Date.now()}-${Math.random().toString(16).slice(2)}.pdf`
@@ -306,7 +404,7 @@ async function processPdf(entry) {
       maxBuffer: 16 * 1024 * 1024,
       encoding: 'utf8'
     });
-    const ocrDoc = JSON.parse(stdout);
+    const ocrDoc = JSON.parse(stdout) as OcrDoc;
     const layout = detectHeaderLayout(ocrDoc.header || []);
     if (!layout) {
       throw new Error(`Header weekend non riconosciuto in ${entry.pdfUrl}`);
@@ -356,7 +454,7 @@ async function processPdf(entry) {
   }
 }
 
-async function main() {
+async function main(): Promise<void> {
   const { limit, force, urls } = parseArgs(process.argv.slice(2));
   mkdirSync(OUT_DIR, { recursive: true });
 
@@ -364,21 +462,22 @@ async function main() {
   const indexMap = new Map(existingEntries.map((e) => [e.id, e]));
   const knownPdfUrls = new Set(existingEntries.map((e) => e.pdfUrl).filter(Boolean));
 
-  let targets = [];
+  let targets: PdfTarget[] = [];
   let discoveredCount = 0;
 
   if (urls.length > 0) {
     targets = urls.map((u) => ({ pdfUrl: u, publishedDate: '' }));
   } else {
-    let discovered = [];
+    let discovered: PdfTarget[] = [];
     try {
       discovered = await discoverPdfs();
     } catch (err) {
-      console.warn(`::warning::Cinecittà News non raggiungibile (${err.message}). Nuovo tentativo al prossimo ciclo.`);
+      const msg = errorMessage(err);
+      console.warn(`::warning::Cinecittà News non raggiungibile (${msg}). Nuovo tentativo al prossimo ciclo.`);
       writeStepSummary([
         '## Sync Top 50 Weekend',
         '',
-        `- Stato: API media temporaneamente non raggiungibile (\`${err.message}\`).`,
+        `- Stato: API media temporaneamente non raggiungibile (\`${msg}\`).`,
         '- Nessuna modifica effettuata; il recupero verrà ritentato automaticamente venerdì prossimo.'
       ]);
       return;
@@ -403,8 +502,8 @@ async function main() {
   }
 
   const skippedCount = Math.max(0, discoveredCount - targets.length);
-  const addedOrUpdated = [];
-  const deferredFailures = [];
+  const addedOrUpdated: Top50IndexEntry[] = [];
+  const deferredFailures: { pdfUrl: string; reason: string }[] = [];
 
   if (targets.length === 0) {
     console.log(
@@ -421,8 +520,9 @@ async function main() {
           `  -> ${summary.id}: ${summary.filmCount} film (admFirst=${summary.admissionsFirst}) | leader: ${summary.leaderTitle} | incasso Top 50: €${summary.totalIncasso.toLocaleString('it-IT')}`
         );
       } catch (err) {
-        deferredFailures.push({ pdfUrl: target.pdfUrl, reason: err.message });
-        console.warn(`::warning::Impossibile elaborare ${target.pdfUrl}: ${err.message} (verrà ritentato al prossimo workflow)`);
+        const msg = errorMessage(err);
+        deferredFailures.push({ pdfUrl: target.pdfUrl, reason: msg });
+        console.warn(`::warning::Impossibile elaborare ${target.pdfUrl}: ${msg} (verrà ritentato al prossimo workflow)`);
       }
     }
   }
@@ -473,7 +573,7 @@ async function main() {
   writeStepSummary(summaryLines);
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   console.error(err);
   process.exit(1);
 });

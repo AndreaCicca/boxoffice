@@ -1,8 +1,35 @@
-function clamp(v, min, max) {
+import type { ColorPalette } from '../types/boxoffice.ts';
+
+interface HslColor {
+  h: number;
+  s: number;
+  l: number;
+}
+
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface ColorBucket {
+  rSum: number;
+  gSum: number;
+  bSum: number;
+  count: number;
+  satSum: number;
+  lSum: number;
+}
+
+interface ScoredColor extends RgbColor {
+  score: number;
+}
+
+function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function rgbToHsl(r, g, b) {
+function rgbToHsl(r: number, g: number, b: number): HslColor {
   const rn = r / 255;
   const gn = g / 255;
   const bn = b / 255;
@@ -14,19 +41,19 @@ function rgbToHsl(r, g, b) {
   }
   const d = max - min;
   const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h;
+  let h: number;
   if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
   else if (max === gn) h = (bn - rn) / d + 2;
   else h = (rn - gn) / d + 4;
   return { h: h / 6, s, l };
 }
 
-function hslToRgb(h, s, l) {
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   if (s === 0) {
     const v = Math.round(l * 255);
     return [v, v, v];
   }
-  const hue2rgb = (p, q, t) => {
+  const hue2rgb = (p: number, q: number, t: number): number => {
     let tt = t;
     if (tt < 0) tt += 1;
     if (tt > 1) tt -= 1;
@@ -44,13 +71,13 @@ function hslToRgb(h, s, l) {
   ];
 }
 
-function rgbToHex(r, g, b) {
+function rgbToHex(r: number, g: number, b: number): string {
   return `#${[r, g, b]
     .map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0'))
     .join('')}`;
 }
 
-function tuneWashColor(r, g, b) {
+function tuneWashColor(r: number, g: number, b: number): string {
   const { h, s, l } = rgbToHsl(r, g, b);
   // Keep atmospheric washes vivid and chromatic on warm white paper
   const tunedS = clamp(s * 1.32, 0.50, 0.92);
@@ -59,19 +86,19 @@ function tuneWashColor(r, g, b) {
   return rgbToHex(nr, ng, nb);
 }
 
-function makeInkAccent(r, g, b) {
+function makeInkAccent(r: number, g: number, b: number): string {
   const { h, s, l } = rgbToHsl(r, g, b);
   const [nr, ng, nb] = hslToRgb(h, clamp(s * 1.15, 0.45, 0.86), clamp(l, 0.24, 0.38));
   return rgbToHex(nr, ng, nb);
 }
 
-function makeLightAccent(r, g, b) {
+function makeLightAccent(r: number, g: number, b: number): string {
   const { h, s, l } = rgbToHsl(r, g, b);
   const [nr, ng, nb] = hslToRgb(h, clamp(s * 1.15, 0.52, 0.90), clamp(l + 0.16, 0.66, 0.78));
   return rgbToHex(nr, ng, nb);
 }
 
-function colorDistance(a, b) {
+function colorDistance(a: RgbColor, b: RgbColor): number {
   const dr = a.r - b.r;
   const dg = a.g - b.g;
   const db = a.b - b.b;
@@ -80,11 +107,9 @@ function colorDistance(a, b) {
 
 /**
  * Deterministic tasteful editorial fallback palette when a poster is missing or grayscale.
- * @param {string} title
- * @returns {{ primary: string, secondary: string, inkAccent: string, lightAccent: string }}
  */
-export function fallbackPaletteForTitle(title = '') {
-  const presets = [
+export function fallbackPaletteForTitle(title = ''): ColorPalette {
+  const presets: ColorPalette[] = [
     { primary: '#D44D31', secondary: '#E59A2B', inkAccent: '#8C2D19', lightAccent: '#F28A72' },
     { primary: '#26779E', secondary: '#D16552', inkAccent: '#184F6B', lightAccent: '#6DC0E8' },
     { primary: '#3A8759', secondary: '#DB9635', inkAccent: '#225938', lightAccent: '#6CD496' },
@@ -101,11 +126,11 @@ export function fallbackPaletteForTitle(title = '') {
 
 /**
  * Load a CORS-enabled poster image into an offscreen canvas and extract primary/secondary colors.
- * @param {string} imageUrl
- * @param {string} titleFallback
- * @returns {Promise<{ primary: string, secondary: string, inkAccent: string, lightAccent: string }>}
  */
-export function extractPaletteFromImage(imageUrl, titleFallback = '') {
+export function extractPaletteFromImage(
+  imageUrl: string,
+  titleFallback = ''
+): Promise<ColorPalette> {
   if (!imageUrl || typeof document === 'undefined') {
     return Promise.resolve(fallbackPaletteForTitle(titleFallback));
   }
@@ -130,7 +155,7 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
         ctx.drawImage(img, 0, 0, w, h);
         const { data } = ctx.getImageData(0, 0, w, h);
 
-        const buckets = new Map();
+        const buckets = new Map<string, ColorBucket>();
         for (let i = 0; i < data.length; i += 4) {
           const a = data[i + 3];
           if (a < 180) continue;
@@ -170,7 +195,7 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
           return;
         }
 
-        const scored = [...buckets.values()]
+        const scored: ScoredColor[] = [...buckets.values()]
           .map((entry) => {
             const r = entry.rSum / entry.count;
             const g = entry.gSum / entry.count;
@@ -197,7 +222,7 @@ export function extractPaletteFromImage(imageUrl, titleFallback = '') {
         const inkAccent = makeInkAccent(first.r, first.g, first.b);
         const lightAccent = makeLightAccent(first.r, first.g, first.b);
 
-        let secondary;
+        let secondary: string;
         if (second) {
           secondary = tuneWashColor(second.r, second.g, second.b);
         } else {

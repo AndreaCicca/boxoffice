@@ -7,7 +7,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
-import { addDays, diffDays, getMaxAvailableBoxOfficeDate, isValidIsoDate } from '../src/lib/dates.js';
+import { addDays, diffDays, getMaxAvailableBoxOfficeDate, isValidIsoDate } from '../src/lib/dates.ts';
 
 const EARLIEST_WEEKEND = '2006-01-08';
 const BASE_URL = 'https://www.mymovies.it/boxoffice/italia/top20/';
@@ -15,7 +15,7 @@ const RETRY_DELAYS_MS = [500, 1500, 3500];
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const IT_MONTHS = {
+const IT_MONTHS: Record<string, string> = {
   gennaio: '01',
   febbraio: '02',
   marzo: '03',
@@ -30,7 +30,7 @@ const IT_MONTHS = {
   dicembre: '12'
 };
 
-const NAMED_ENTITIES = {
+const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
   lt: '<',
   gt: '>',
@@ -73,8 +73,105 @@ const NAMED_ENTITIES = {
 const TECHNICAL_PAREN_RE =
   /^(?:ried\.?|riedizione|4k|2k|8k|3d|imax|hfr|hd|v\.?o\.?|sub(?:\s*ita)?|ita|eng|ed\.?\s*spec\.?|edizione\s+speciale|extended(?:\s+cut|\s+edition)?|director'?s?\s+cut|restaur\w*|anniversar\w*|\d+(?:st|nd|rd|th|°)\s*anniv\w*|\d{4}|parte\s*\d+|film\s+evento|evento)$/i;
 
-function parseArgs(argv) {
-  const opts = {
+interface SyncOptions {
+  backfillAll: boolean;
+  backfillWeeks: number;
+  recentWeeks: number;
+  from: string | null;
+  to: string | null;
+  concurrency: number;
+  dataDir: string;
+  publicDir: string;
+  cinetelPublicDir: string;
+}
+
+interface MymoviesFilmEntry {
+  pos: number;
+  slug: string;
+  titolo: string;
+  incassoWeekend: number;
+  incassoTotale: number;
+}
+
+interface MymoviesFilmMeta {
+  slug: string;
+  url: string;
+  titolo: string;
+  regia: string;
+  genere: string;
+  nazione: string;
+  anno: number | null;
+  posterUrl: string;
+}
+
+interface MymoviesWeekendRecord {
+  date: string;
+  h1Date?: string | null;
+  empty?: boolean;
+  films: MymoviesFilmEntry[];
+}
+
+interface MymoviesAggregatedFilm extends MymoviesFilmMeta {
+  allIncasso: number;
+  peakPos: number;
+  weeksInTop20: number;
+  firstWeekend: string;
+  lastWeekend: string;
+  bestWeekendDate: string;
+  bestWeekendIncasso: number;
+}
+
+interface FetchWeekendResult {
+  status: 'ok' | 'empty' | 'error';
+  date: string;
+  h1Date?: string | null;
+  empty?: boolean;
+  films?: MymoviesFilmEntry[];
+  metaMap?: Map<string, MymoviesFilmMeta>;
+  error?: string;
+}
+
+interface PosterCandidate {
+  poster: string;
+  url: string;
+  regia: string;
+  anno: number | null;
+  allIncasso: number;
+}
+
+interface CleanPosterEntry {
+  poster: string;
+  url: string;
+  regia?: string;
+  anno?: number;
+}
+
+interface CinetelFilmRef {
+  progFilm: number;
+  titolo?: string;
+  primaProg?: string;
+  firstTop10Date?: string;
+}
+
+interface SyncStatePayload {
+  schemaVersion: number;
+  earliestWeekend: string;
+  oldestSyncedWeekend: string | null;
+  latestSyncedWeekend: string | null;
+  backfillComplete: boolean;
+  missingWeekendsCount: number;
+  lastRunAt: string;
+  stats: {
+    totalFilms: number;
+    totalWeekendsChecked: number;
+    totalWeekendsWithData: number;
+    totalRows: number;
+    matchedCinetelPosters: number;
+  };
+}
+
+function parseArgs(argv: string[]): SyncOptions {
+  const opts: SyncOptions = {
     backfillAll: false,
     backfillWeeks: 0,
     recentWeeks: 3,
@@ -124,30 +221,32 @@ function parseArgs(argv) {
   return opts;
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function decodeHtmlEntities(str) {
+function decodeHtmlEntities(str: string): string {
   return String(str || '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&([a-zA-Z]+);/g, (full, name) => (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : full));
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&([a-zA-Z]+);/g, (full, name: string) =>
+      Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : full
+    );
 }
 
-function stripTags(html) {
+function stripTags(html: string): string {
   return decodeHtmlEntities(String(html || '').replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function parseEuroAmount(raw) {
+function parseEuroAmount(raw: string): number {
   const digits = String(raw || '').replace(/[^\d]/g, '');
   if (!digits) return 0;
   return Number.parseInt(digits, 10) || 0;
 }
 
-function normalizePosterUrl(raw) {
+function normalizePosterUrl(raw: string): string {
   let url = decodeHtmlEntities(String(raw || '').trim());
   if (!url) return '';
   if (url.startsWith('//')) url = `https:${url}`;
@@ -157,14 +256,17 @@ function normalizePosterUrl(raw) {
   url = url.replace(/^https:\/\/www\.mymovies\.it\/filmclub\//i, 'https://pad.mymovies.it/filmclub/');
   url = url.replace(/^http:\/\//i, 'https://');
   url = url.replace(/%2F/gi, '/');
-  url = url.replace(/^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/imm2\.jpg(\?.*)?$/i, '$1/imm.jpg$2');
+  url = url.replace(
+    /^(https:\/\/pad\.mymovies\.it\/filmclub\/[^?#]+)\/imm2\.jpg(\?.*)?$/i,
+    '$1/imm.jpg$2'
+  );
   if (!/^https:\/\/pad\.mymovies\.it\//i.test(url) && !/^https:\/\/www\.mymovies\.it\//i.test(url)) {
     return url;
   }
   return url;
 }
 
-function normalizeTitleKey(raw) {
+function normalizeTitleKey(raw: string): string {
   return String(raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -176,15 +278,15 @@ function normalizeTitleKey(raw) {
     .trim();
 }
 
-function extractTitleVariants(rawTitle) {
-  const variants = new Set();
-  const add = (t) => {
+function extractTitleVariants(rawTitle: string): string[] {
+  const variants = new Set<string>();
+  const add = (t: string) => {
     const k = normalizeTitleKey(t);
     if (k.length >= 2) variants.add(k);
   };
   const title = String(rawTitle || '').trim();
   const parenRe = /\(([^()]+)\)/g;
-  let m;
+  let m: RegExpExecArray | null;
   while ((m = parenRe.exec(title)) !== null) {
     const inner = m[1].trim();
     if (!inner || inner.endsWith('...') || TECHNICAL_PAREN_RE.test(inner)) continue;
@@ -192,7 +294,10 @@ function extractTitleVariants(rawTitle) {
   }
   const main = title
     .replace(/\([^)]*\)?/g, ' ')
-    .replace(/\s*[-–—:]\s*(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|ed\.\s*spec\w*|edizione\s+speciale).*$/i, '')
+    .replace(
+      /\s*[-–—:]\s*(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|ed\.\s*spec\w*|edizione\s+speciale).*$/i,
+      ''
+    )
     .replace(/\s+/g, ' ')
     .trim();
   add(main);
@@ -203,7 +308,7 @@ function extractTitleVariants(rawTitle) {
   return [...variants];
 }
 
-function parseH1Date(html) {
+function parseH1Date(html: string): string | null {
   const m = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
   if (!m) return null;
   const text = stripTags(m[1]).toLowerCase();
@@ -216,7 +321,16 @@ function parseH1Date(html) {
   return isValidIsoDate(iso) ? iso : null;
 }
 
-function parseWeekendHtml(html, requestedSunday) {
+function parseWeekendHtml(
+  html: string,
+  requestedSunday: string
+): {
+  date: string;
+  h1Date: string | null;
+  empty: boolean;
+  films: MymoviesFilmEntry[];
+  metaMap: Map<string, MymoviesFilmMeta>;
+} {
   const h1Date = parseH1Date(html);
   // Critical anti-fallback guard: MYmovies returns HTTP 200 with the latest weekend when requested date has no data
   if (!h1Date || Math.abs(diffDays(requestedSunday, h1Date)) > 5) {
@@ -224,13 +338,15 @@ function parseWeekendHtml(html, requestedSunday) {
   }
 
   const cards = [...html.matchAll(/<li\s+class="bo-film(?:\s[^"]*)?"[^>]*>([\s\S]*?)<\/li>/gi)];
-  const films = [];
-  const metaMap = new Map();
+  const films: MymoviesFilmEntry[] = [];
+  const metaMap = new Map<string, MymoviesFilmMeta>();
 
   for (const cardMatch of cards) {
     const block = cardMatch[1];
     const posMatch = block.match(/class="bo-film__pos"[^>]*>([\s\S]*?)<\/div>/i);
-    const titleMatch = block.match(/class="bo-film__titolo"[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    const titleMatch = block.match(
+      /class="bo-film__titolo"[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
+    );
     if (!titleMatch) continue;
 
     const pos = Number.parseInt(stripTags(posMatch?.[1] || ''), 10) || films.length + 1;
@@ -238,7 +354,9 @@ function parseWeekendHtml(html, requestedSunday) {
     const url = rawUrl.replace(/^http:\/\//i, 'https://');
     const titolo = stripTags(titleMatch[2]);
     const slugMatch = url.match(/\/film\/([^?#]+?)\/?$/i);
-    const slug = slugMatch ? slugMatch[1].toLowerCase() : normalizeTitleKey(titolo).replace(/\s+/g, '-');
+    const slug = slugMatch
+      ? slugMatch[1].toLowerCase()
+      : normalizeTitleKey(titolo).replace(/\s+/g, '-');
 
     const posterMatch = block.match(/class="bo-film__poster"[^>]*>[\s\S]*?<img[^>]*src="([^"]+)"/i);
     const posterUrl = posterMatch ? normalizePosterUrl(posterMatch[1]) : '';
@@ -246,7 +364,7 @@ function parseWeekendHtml(html, requestedSunday) {
     let regia = '';
     let genere = '';
     let nazione = '';
-    let anno = null;
+    let anno: number | null = null;
 
     const metaBlockMatch = block.match(/class="bo-film__meta"[^>]*>([\s\S]*?)<\/p>/i);
     if (metaBlockMatch) {
@@ -312,7 +430,7 @@ function parseWeekendHtml(html, requestedSunday) {
   };
 }
 
-async function fetchWeekendWithRetry(sundayIso) {
+async function fetchWeekendWithRetry(sundayIso: string): Promise<FetchWeekendResult> {
   const url = `${BASE_URL}?weekend=${sundayIso}`;
   let lastError = 'Unknown error';
 
@@ -344,7 +462,7 @@ async function fetchWeekendWithRetry(sundayIso) {
       const parsed = parseWeekendHtml(html, sundayIso);
       return { status: parsed.empty ? 'empty' : 'ok', ...parsed };
     } catch (err) {
-      lastError = err?.message || String(err);
+      lastError = err instanceof Error ? err.message : String(err);
       if (attempt < RETRY_DELAYS_MS.length) {
         await sleep(RETRY_DELAYS_MS[attempt]);
         continue;
@@ -356,7 +474,11 @@ async function fetchWeekendWithRetry(sundayIso) {
   return { status: 'error', date: sundayIso, error: lastError };
 }
 
-async function fetchPool(dates, concurrency, onResult) {
+async function fetchPool(
+  dates: string[],
+  concurrency: number,
+  onResult?: (res: FetchWeekendResult) => void
+): Promise<{ ok: number; empty: number; error: number }> {
   const uniqueDates = [...new Set(dates)];
   if (!uniqueDates.length) return { ok: 0, empty: 0, error: 0 };
 
@@ -365,7 +487,7 @@ async function fetchPool(dates, concurrency, onResult) {
   let empty = 0;
   let error = 0;
 
-  async function worker() {
+  async function worker(): Promise<void> {
     while (cursor < uniqueDates.length) {
       const idx = cursor;
       cursor += 1;
@@ -382,15 +504,15 @@ async function fetchPool(dates, concurrency, onResult) {
   return { ok, empty, error };
 }
 
-function getLatestCompletedSunday(nowIso) {
+function getLatestCompletedSunday(nowIso: string): string {
   const [y, m, d] = nowIso.split('-').map(Number);
   const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
   const dow = dt.getDay(); // 0=Sun
   return dow === 0 ? nowIso : addDays(nowIso, -dow);
 }
 
-function enumerateSundays(fromIso, toIso) {
-  const list = [];
+function enumerateSundays(fromIso: string, toIso: string): string[] {
+  const list: string[] = [];
   let cursor = fromIso;
   const [y, m, d] = cursor.split('-').map(Number);
   const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
@@ -405,60 +527,75 @@ function enumerateSundays(fromIso, toIso) {
   return list;
 }
 
-function readJsonSafe(filePath, fallback) {
+function readJsonSafe<T>(filePath: string, fallback: T): T {
   if (!existsSync(filePath)) return fallback;
   try {
-    return JSON.parse(readFileSync(filePath, 'utf8'));
+    return JSON.parse(readFileSync(filePath, 'utf8')) as T;
   } catch {
     return fallback;
   }
 }
 
-function serializeRecordMap(mapObj) {
+function serializeRecordMap(mapObj: Record<string, MymoviesWeekendRecord>): string {
   const keys = Object.keys(mapObj).sort();
   if (!keys.length) return '{}\n';
   const lines = keys.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(mapObj[k])}`);
   return `{\n${lines.join(',\n')}\n}\n`;
 }
 
-function serializeFilmsArray(list) {
+function serializeFilmsArray(list: MymoviesAggregatedFilm[]): string {
   const sorted = [...list].sort((a, b) => a.slug.localeCompare(b.slug));
   if (!sorted.length) return '[]\n';
   const lines = sorted.map((f) => `  ${JSON.stringify(f)}`);
   return `[\n${lines.join(',\n')}\n]\n`;
 }
 
-function loadYearlyDir(dirPath) {
-  const byYear = new Map();
+function loadYearlyDir(dirPath: string): Map<string, Record<string, MymoviesWeekendRecord>> {
+  const byYear = new Map<string, Record<string, MymoviesWeekendRecord>>();
   if (!existsSync(dirPath)) return byYear;
   const files = readdirSync(dirPath)
     .filter((f) => /^\d{4}\.json$/.test(f))
     .sort();
   for (const file of files) {
     const year = file.slice(0, 4);
-    const data = readJsonSafe(join(dirPath, file), {});
+    const data = readJsonSafe<unknown>(join(dirPath, file), {});
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      byYear.set(year, data);
+      byYear.set(year, data as Record<string, MymoviesWeekendRecord>);
     }
   }
   return byYear;
 }
 
-function saveYearFile(dirPath, year, data) {
+function saveYearFile(
+  dirPath: string,
+  year: string,
+  data: Record<string, MymoviesWeekendRecord>
+): void {
   mkdirSync(dirPath, { recursive: true });
   writeFileSync(join(dirPath, `${year}.json`), serializeRecordMap(data), 'utf8');
 }
 
-function recomputeFilms(weekendsByYear, existingMetaMap) {
-  const statsMap = new Map();
-  let oldestSyncedWeekend = null;
-  let latestSyncedWeekend = null;
+function recomputeFilms(
+  weekendsByYear: Map<string, Record<string, MymoviesWeekendRecord>>,
+  existingMetaMap: Map<string, MymoviesFilmMeta>
+): {
+  films: MymoviesAggregatedFilm[];
+  oldestSyncedWeekend: string | null;
+  latestSyncedWeekend: string | null;
+  totalWeekendsChecked: number;
+  totalWeekendsWithData: number;
+  totalRows: number;
+} {
+  const statsMap = new Map<string, MymoviesAggregatedFilm>();
+  let oldestSyncedWeekend: string | null = null;
+  let latestSyncedWeekend: string | null = null;
   let totalWeekendsChecked = 0;
   let totalWeekendsWithData = 0;
   let totalRows = 0;
 
   for (const year of [...weekendsByYear.keys()].sort()) {
     const yearObj = weekendsByYear.get(year);
+    if (!yearObj) continue;
     for (const date of Object.keys(yearObj).sort()) {
       const wk = yearObj[date];
       totalWeekendsChecked += 1;
@@ -473,16 +610,16 @@ function recomputeFilms(weekendsByYear, existingMetaMap) {
         const slug = entry.slug;
         let st = statsMap.get(slug);
         if (!st) {
-          const meta = existingMetaMap.get(slug) || {};
+          const meta = existingMetaMap.get(slug);
           st = {
             slug,
-            url: meta.url || `https://www.mymovies.it/film/${slug}/`,
-            titolo: meta.titolo || entry.titolo || slug,
-            regia: meta.regia || '',
-            genere: meta.genere || '',
-            nazione: meta.nazione || '',
-            anno: meta.anno || null,
-            posterUrl: meta.posterUrl || '',
+            url: meta?.url || `https://www.mymovies.it/film/${slug}/`,
+            titolo: meta?.titolo || entry.titolo || slug,
+            regia: meta?.regia || '',
+            genere: meta?.genere || '',
+            nazione: meta?.nazione || '',
+            anno: meta?.anno || null,
+            posterUrl: meta?.posterUrl || '',
             allIncasso: 0,
             peakPos: entry.pos,
             weeksInTop20: 0,
@@ -518,13 +655,20 @@ function recomputeFilms(weekendsByYear, existingMetaMap) {
   };
 }
 
-function buildPostersIndex(mmFilms, cinetelPublicDir) {
-  const byTitle = {};
-  const candidatesByTitle = new Map();
+function buildPostersIndex(
+  mmFilms: MymoviesAggregatedFilm[],
+  cinetelPublicDir: string
+): {
+  byProgFilm: Record<string, CleanPosterEntry>;
+  byTitle: Record<string, CleanPosterEntry>;
+  matchedCinetelPosters: number;
+} {
+  const byTitle: Record<string, PosterCandidate> = {};
+  const candidatesByTitle = new Map<string, PosterCandidate[]>();
 
   for (const f of mmFilms) {
     if (!f.posterUrl) continue;
-    const payload = {
+    const payload: PosterCandidate = {
       poster: f.posterUrl,
       url: f.url,
       regia: f.regia || '',
@@ -544,14 +688,18 @@ function buildPostersIndex(mmFilms, cinetelPublicDir) {
     const primaryKey = normalizeTitleKey(f.titolo);
     if (primaryKey) {
       const prev = byTitle[primaryKey];
-      if (!prev || payload.allIncasso > prev.allIncasso || (payload.allIncasso === prev.allIncasso && (payload.anno || 0) > (prev.anno || 0))) {
+      if (
+        !prev ||
+        payload.allIncasso > prev.allIncasso ||
+        (payload.allIncasso === prev.allIncasso && (payload.anno || 0) > (prev.anno || 0))
+      ) {
         byTitle[primaryKey] = payload;
       }
     }
   }
 
   // Strip internal allIncasso from public byTitle index
-  const cleanByTitle = {};
+  const cleanByTitle: Record<string, CleanPosterEntry> = {};
   for (const k of Object.keys(byTitle).sort()) {
     const v = byTitle[k];
     cleanByTitle[k] = {
@@ -562,17 +710,19 @@ function buildPostersIndex(mmFilms, cinetelPublicDir) {
     };
   }
 
-  const byProgFilm = {};
+  const byProgFilm: Record<string, CleanPosterEntry> = {};
   const cinetelFilmsPath = join(cinetelPublicDir, 'films.json');
-  const cinetelFilms = readJsonSafe(cinetelFilmsPath, []);
+  const cinetelFilms = readJsonSafe<CinetelFilmRef[]>(cinetelFilmsPath, []);
 
   if (Array.isArray(cinetelFilms) && cinetelFilms.length) {
     for (const cf of cinetelFilms) {
       const cYear = Number(String(cf.primaProg || cf.firstTop10Date || '').slice(0, 4)) || null;
-      const isRerelease = /\b(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|anniversar\w*)\b/i.test(cf.titolo || '');
-      const keys = extractTitleVariants(cf.titolo);
+      const isRerelease = /\b(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|anniversar\w*)\b/i.test(
+        cf.titolo || ''
+      );
+      const keys = extractTitleVariants(cf.titolo || '');
 
-      let best = null;
+      let best: PosterCandidate | null = null;
       let bestScore = -Infinity;
 
       for (const k of keys) {
@@ -620,7 +770,7 @@ function buildPostersIndex(mmFilms, cinetelPublicDir) {
   };
 }
 
-function writeStepSummary(lines) {
+function writeStepSummary(lines: string[]): void {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
   try {
@@ -630,7 +780,7 @@ function writeStepSummary(lines) {
   }
 }
 
-async function main() {
+async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
   const weekendsDir = join(opts.dataDir, 'weekends');
   const statePath = join(opts.dataDir, 'state.json');
@@ -642,8 +792,8 @@ async function main() {
   mkdirSync(opts.publicDir, { recursive: true });
 
   const weekendsByYear = loadYearlyDir(weekendsDir);
-  const prevFilms = readJsonSafe(filmsPath, []);
-  const filmMetaMap = new Map();
+  const prevFilms = readJsonSafe<Partial<MymoviesAggregatedFilm>[]>(filmsPath, []);
+  const filmMetaMap = new Map<string, MymoviesFilmMeta>();
   if (Array.isArray(prevFilms)) {
     for (const f of prevFilms) {
       if (f?.slug) {
@@ -665,24 +815,24 @@ async function main() {
   const latestSunday = opts.to ? getLatestCompletedSunday(opts.to) : getLatestCompletedSunday(maxDate);
   const allSundays = enumerateSundays(EARLIEST_WEEKEND, latestSunday);
 
-  const hasWeekend = (d) => {
+  const hasWeekend = (d: string): boolean => {
     const obj = weekendsByYear.get(d.slice(0, 4));
     return Boolean(obj && Object.prototype.hasOwnProperty.call(obj, d));
   };
 
-  let targets = [];
+  let targets: string[] = [];
   if (opts.from) {
     const rangeEnd = opts.to ? getLatestCompletedSunday(opts.to) : latestSunday;
     targets = enumerateSundays(opts.from, rangeEnd);
   } else {
-    const targetSet = new Set();
+    const targetSet = new Set<string>();
     // Always re-check recent weeks
     if (opts.recentWeeks > 0) {
       for (const d of allSundays.slice(-opts.recentWeeks)) {
         targetSet.add(d);
       }
     }
-    const missingDesc = [];
+    const missingDesc: string[] = [];
     for (let i = allSundays.length - 1; i >= 0; i -= 1) {
       const d = allSundays[i];
       if (!hasWeekend(d) && !targetSet.has(d)) missingDesc.push(d);
@@ -694,12 +844,12 @@ async function main() {
     targets = [...targetSet].sort((a, b) => b.localeCompare(a));
   }
 
-  const touchedYears = new Set();
-  const errors = [];
+  const touchedYears = new Set<string>();
+  const errors: { date: string; error: string }[] = [];
 
-  const applyResult = (res) => {
+  const applyResult = (res: FetchWeekendResult): void => {
     if (res.status === 'error') {
-      errors.push({ date: res.date, error: res.error });
+      errors.push({ date: res.date, error: res.error || 'Unknown error' });
       return;
     }
     const year = res.date.slice(0, 4);
@@ -710,29 +860,32 @@ async function main() {
     }
     yearObj[res.date] = res.empty
       ? { date: res.date, empty: true, films: [] }
-      : { date: res.date, h1Date: res.h1Date, films: res.films };
+      : { date: res.date, h1Date: res.h1Date ?? null, films: res.films || [] };
     touchedYears.add(year);
 
     if (res.metaMap) {
       for (const [slug, meta] of res.metaMap.entries()) {
-        const prev = filmMetaMap.get(slug) || {};
+        const prev = filmMetaMap.get(slug);
         filmMetaMap.set(slug, {
           slug,
-          url: meta.url || prev.url || '',
-          titolo: meta.titolo || prev.titolo || '',
-          regia: meta.regia || prev.regia || '',
-          genere: meta.genere || prev.genere || '',
-          nazione: meta.nazione || prev.nazione || '',
-          anno: meta.anno || prev.anno || null,
-          posterUrl: meta.posterUrl || prev.posterUrl || ''
+          url: meta.url || prev?.url || '',
+          titolo: meta.titolo || prev?.titolo || '',
+          regia: meta.regia || prev?.regia || '',
+          genere: meta.genere || prev?.genere || '',
+          nazione: meta.nazione || prev?.nazione || '',
+          anno: meta.anno || prev?.anno || null,
+          posterUrl: meta.posterUrl || prev?.posterUrl || ''
         });
       }
     }
   };
 
-  function persist() {
+  function persist(): SyncStatePayload {
     for (const year of touchedYears) {
-      saveYearFile(weekendsDir, year, weekendsByYear.get(year));
+      const yearObj = weekendsByYear.get(year);
+      if (yearObj) {
+        saveYearFile(weekendsDir, year, yearObj);
+      }
     }
     touchedYears.clear();
 
@@ -740,13 +893,17 @@ async function main() {
     writeFileSync(filmsPath, serializeFilmsArray(agg.films), 'utf8');
 
     const posters = buildPostersIndex(agg.films, opts.cinetelPublicDir);
-    writeFileSync(postersPath, `${JSON.stringify({ byProgFilm: posters.byProgFilm, byTitle: posters.byTitle })}\n`, 'utf8');
+    writeFileSync(
+      postersPath,
+      `${JSON.stringify({ byProgFilm: posters.byProgFilm, byTitle: posters.byTitle })}\n`,
+      'utf8'
+    );
 
     const missingWeekendsCount = allSundays.filter((d) => !hasWeekend(d)).length;
     const backfillComplete = missingWeekendsCount === 0;
     const nowIso = new Date().toISOString();
 
-    const statePayload = {
+    const statePayload: SyncStatePayload = {
       schemaVersion: 1,
       earliestWeekend: EARLIEST_WEEKEND,
       oldestSyncedWeekend: agg.oldestSyncedWeekend,
@@ -768,7 +925,7 @@ async function main() {
     return statePayload;
   }
 
-  let finalState;
+  let finalState: SyncStatePayload | undefined;
   if (!targets.length) {
     finalState = persist();
     console.log(
@@ -776,7 +933,7 @@ async function main() {
     );
   } else {
     // Group by year descending for clean resumable checkpoints
-    const byYear = new Map();
+    const byYear = new Map<string, string[]>();
     for (const d of targets) {
       const y = d.slice(0, 4);
       let arr = byYear.get(y);
@@ -792,24 +949,26 @@ async function main() {
     );
 
     for (const year of yearsDesc) {
-      const list = byYear.get(year).sort();
+      const list = (byYear.get(year) || []).sort();
       const res = await fetchPool(list, opts.concurrency, applyResult);
       console.log(`  Anno ${year}: ok=${res.ok}, empty=${res.empty}, error=${res.error}`);
       finalState = persist();
     }
   }
 
+  const stateOut = finalState ?? persist();
+
   console.log(
-    `MYmovies completato: ${finalState.stats.totalFilms} film, ${finalState.stats.totalWeekendsChecked} weekend (${finalState.oldestSyncedWeekend} -> ${finalState.latestSyncedWeekend}), backfillComplete=${finalState.backfillComplete}, mancanti=${finalState.missingWeekendsCount}, locandine Cinetel abbinate=${finalState.stats.matchedCinetelPosters}, errori=${errors.length}.`
+    `MYmovies completato: ${stateOut.stats.totalFilms} film, ${stateOut.stats.totalWeekendsChecked} weekend (${stateOut.oldestSyncedWeekend} -> ${stateOut.latestSyncedWeekend}), backfillComplete=${stateOut.backfillComplete}, mancanti=${stateOut.missingWeekendsCount}, locandine Cinetel abbinate=${stateOut.stats.matchedCinetelPosters}, errori=${errors.length}.`
   );
 
   writeStepSummary([
     '## Sync MYmovies Top 20 Weekend Italia',
     '',
-    `- **Copertura:** \`${finalState.oldestSyncedWeekend || 'N/D'}\` → \`${finalState.latestSyncedWeekend || 'N/D'}\` (${finalState.backfillComplete ? 'completo dal 2006-01-08' : `${finalState.missingWeekendsCount} weekend mancanti`})`,
-    `- **Film unici:** ${finalState.stats.totalFilms.toLocaleString('it-IT')}`,
-    `- **Weekend verificati / con dati:** ${finalState.stats.totalWeekendsChecked.toLocaleString('it-IT')} / ${finalState.stats.totalWeekendsWithData.toLocaleString('it-IT')}`,
-    `- **Locandine italiane abbinate a Cinetel:** ${finalState.stats.matchedCinetelPosters.toLocaleString('it-IT')}`,
+    `- **Copertura:** \`${stateOut.oldestSyncedWeekend || 'N/D'}\` → \`${stateOut.latestSyncedWeekend || 'N/D'}\` (${stateOut.backfillComplete ? 'completo dal 2006-01-08' : `${stateOut.missingWeekendsCount} weekend mancanti`})`,
+    `- **Film unici:** ${stateOut.stats.totalFilms.toLocaleString('it-IT')}`,
+    `- **Weekend verificati / con dati:** ${stateOut.stats.totalWeekendsChecked.toLocaleString('it-IT')} / ${stateOut.stats.totalWeekendsWithData.toLocaleString('it-IT')}`,
+    `- **Locandine italiane abbinate a Cinetel:** ${stateOut.stats.matchedCinetelPosters.toLocaleString('it-IT')}`,
     `- **Errori:** ${errors.length}`
   ]);
 
@@ -820,7 +979,8 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`Errore sync MYmovies Top 20: ${err.message}`);
+main().catch((err: unknown) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`Errore sync MYmovies Top 20: ${msg}`);
   process.exit(1);
 });

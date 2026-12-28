@@ -1,13 +1,19 @@
+import type {
+  ArchiveCategory,
+  ArchiveFilm,
+  CinetelArchiveData,
+  CinetelArchiveMeta,
+  RawArchiveFilm
+} from '../types/boxoffice.ts';
+
 const BASE_PATH = './data/cinetel';
 
-let cachedArchive = null;
+let cachedArchive: CinetelArchiveData | null = null;
 
 /**
  * Normalize text for accent-insensitive, case-insensitive search.
- * @param {string} str
- * @returns {string}
  */
-export function normalizeSearchText(str) {
+export function normalizeSearchText(str: string): string {
   return String(str || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -16,7 +22,7 @@ export function normalizeSearchText(str) {
     .trim();
 }
 
-function enrichFilm(film) {
+function enrichFilm(film: RawArchiveFilm): ArchiveFilm {
   const releaseIso = film.primaProg || film.firstTop10Date || '';
   const releaseYear = releaseIso ? releaseIso.slice(0, 4) : '';
   const allIncasso = Number(film.allIncasso) || 0;
@@ -55,10 +61,10 @@ function enrichFilm(film) {
 /**
  * Lazy-load and index the complete historical Cinetel archive (films.json + meta.json).
  * Cached in memory for the current session.
- * @param {{ signal?: AbortSignal }} options
- * @returns {Promise<{ films: Array, meta: object | null, years: string[], categories: Array<{ name: string, count: number }> }>}
  */
-export async function fetchCinetelArchive({ signal } = {}) {
+export async function fetchCinetelArchive({
+  signal
+}: { signal?: AbortSignal } = {}): Promise<CinetelArchiveData> {
   if (cachedArchive) return cachedArchive;
 
   const [filmsRes, metaRes] = await Promise.all([
@@ -70,15 +76,18 @@ export async function fetchCinetelArchive({ signal } = {}) {
     throw new Error(`Impossibile caricare l'archivio storico (${filmsRes.status})`);
   }
 
-  const rawFilms = await filmsRes.json();
-  const meta = metaRes && metaRes.ok ? await metaRes.json().catch(() => null) : null;
+  const rawFilms: unknown = await filmsRes.json();
+  const meta: CinetelArchiveMeta | null =
+    metaRes && metaRes.ok
+      ? ((await metaRes.json().catch(() => null)) as CinetelArchiveMeta | null)
+      : null;
 
-  const yearSet = new Set();
-  const categoryCounts = new Map();
+  const yearSet = new Set<string>();
+  const categoryCounts = new Map<string, number>();
   let uncategorizedCount = 0;
 
-  const films = Array.isArray(rawFilms)
-    ? rawFilms.map((f) => {
+  const films: ArchiveFilm[] = Array.isArray(rawFilms)
+    ? (rawFilms as RawArchiveFilm[]).map((f) => {
         const enriched = enrichFilm(f);
         if (enriched.releaseYear && /^\d{4}$/.test(enriched.releaseYear)) {
           yearSet.add(enriched.releaseYear);
@@ -95,7 +104,7 @@ export async function fetchCinetelArchive({ signal } = {}) {
     : [];
 
   const years = [...yearSet].sort((a, b) => b.localeCompare(a));
-  const categories = [...categoryCounts.entries()]
+  const categories: ArchiveCategory[] = [...categoryCounts.entries()]
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'it'));
   if (uncategorizedCount > 0) {
@@ -106,7 +115,7 @@ export async function fetchCinetelArchive({ signal } = {}) {
   return cachedArchive;
 }
 
-function csvEscape(val) {
+function csvEscape(val: string | number | null | undefined): string {
   const str = String(val ?? '');
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
@@ -116,10 +125,8 @@ function csvEscape(val) {
 
 /**
  * Export filtered archive film records to RFC-4180 CSV.
- * @param {Array} films
- * @returns {string}
  */
-export function archiveFilmsToCsv(films = []) {
+export function archiveFilmsToCsv(films: ArchiveFilm[] = []): string {
   const headers = [
     'progFilm',
     'titolo',

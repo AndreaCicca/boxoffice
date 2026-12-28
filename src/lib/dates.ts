@@ -1,23 +1,48 @@
+import type { DateRange, Top50GapsResult, Top50IndexItem } from '../types/boxoffice.ts';
+
 export const DAILY_RELEASE_HOUR = 6;
 
 const IT_MONTHS_SHORT = [
   'gen', 'feb', 'mar', 'apr', 'mag', 'giu',
   'lug', 'ago', 'set', 'ott', 'nov', 'dic'
-];
+] as const;
 
 const IT_MONTHS_LONG = [
   'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
   'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'
-];
+] as const;
 
-const IT_WEEKDAYS_SHORT = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+const IT_WEEKDAYS_SHORT = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'] as const;
+
+export interface PreviousPeriod {
+  prevFrom: string;
+  prevTo: string;
+  daysCount: number;
+}
+
+export interface RomeDateTimeParts {
+  isoDate: string;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+export interface ItalianDateParts {
+  iso: string;
+  day: number;
+  monthIndex: number;
+  monthShort: string;
+  monthLong: string;
+  year: number;
+  weekdayIndex: number;
+  weekdayShort: string;
+  isWeekend: boolean;
+}
 
 /**
  * Format a Date object as YYYY-MM-DD in local time (avoiding UTC midnight shifts).
- * @param {Date} date
- * @returns {string}
  */
-export function formatIsoDate(date) {
+export function formatIsoDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
@@ -26,18 +51,15 @@ export function formatIsoDate(date) {
 
 /**
  * Return today's date as YYYY-MM-DD in local time.
- * @returns {string}
  */
-export function todayIsoDate() {
+export function todayIsoDate(): string {
   return formatIsoDate(new Date());
 }
 
 /**
  * Parse a YYYY-MM-DD or ISO timestamp string into a local Date at noon to avoid DST edge cases.
- * @param {string} iso
- * @returns {Date}
  */
-export function parseIsoDate(iso) {
+export function parseIsoDate(iso: string): Date {
   const datePart = String(iso).slice(0, 10);
   const [y, m, d] = datePart.split('-').map(Number);
   return new Date(y, m - 1, d, 12, 0, 0, 0);
@@ -45,10 +67,8 @@ export function parseIsoDate(iso) {
 
 /**
  * Validate YYYY-MM-DD format and calendar validity.
- * @param {string} iso
- * @returns {boolean}
  */
-export function isValidIsoDate(iso) {
+export function isValidIsoDate(iso: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return false;
   const parsed = parseIsoDate(iso);
   return formatIsoDate(parsed) === iso;
@@ -56,11 +76,8 @@ export function isValidIsoDate(iso) {
 
 /**
  * Add signed days to a YYYY-MM-DD string.
- * @param {string} iso
- * @param {number} delta
- * @returns {string}
  */
-export function addDays(iso, delta) {
+export function addDays(iso: string, delta: number): string {
   const d = parseIsoDate(iso);
   d.setDate(d.getDate() + delta);
   return formatIsoDate(d);
@@ -68,11 +85,8 @@ export function addDays(iso, delta) {
 
 /**
  * Compute signed difference in calendar days (toIso - fromIso).
- * @param {string} fromIso
- * @param {string} toIso
- * @returns {number}
  */
-export function diffDays(fromIso, toIso) {
+export function diffDays(fromIso: string, toIso: string): number {
   const a = parseIsoDate(fromIso);
   const b = parseIsoDate(toIso);
   return Math.round((b.getTime() - a.getTime()) / 86400000);
@@ -80,21 +94,16 @@ export function diffDays(fromIso, toIso) {
 
 /**
  * Format YYYY-MM-DD as "10 dic 2026".
- * @param {string} iso
- * @returns {string}
  */
-export function formatItalianDate(iso) {
+export function formatItalianDate(iso: string): string {
   const d = parseIsoDate(iso);
   return `${d.getDate()} ${IT_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 /**
  * Format YYYY-MM-DD as "10 dic" (compact axis label) or with weekday.
- * @param {string} iso
- * @param {boolean} withWeekday
- * @returns {string}
  */
-export function formatItalianDayShort(iso, withWeekday = false) {
+export function formatItalianDayShort(iso: string, withWeekday = false): string {
   const d = parseIsoDate(iso);
   const base = `${d.getDate()} ${IT_MONTHS_SHORT[d.getMonth()]}`;
   return withWeekday ? `${IT_WEEKDAYS_SHORT[d.getDay()]} ${base}` : base;
@@ -102,21 +111,16 @@ export function formatItalianDayShort(iso, withWeekday = false) {
 
 /**
  * Format YYYY-MM-DD as "10 dicembre 2026".
- * @param {string} iso
- * @returns {string}
  */
-export function formatItalianDateLong(iso) {
+export function formatItalianDateLong(iso: string): string {
   const d = parseIsoDate(iso);
   return `${d.getDate()} ${IT_MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 /**
  * Format an inclusive range cleanly in Italian.
- * @param {string} fromIso
- * @param {string} toIso
- * @returns {string}
  */
-export function formatItalianRange(fromIso, toIso) {
+export function formatItalianRange(fromIso: string, toIso: string): string {
   if (fromIso === toIso) {
     return formatItalianDateLong(fromIso);
   }
@@ -133,11 +137,8 @@ export function formatItalianRange(fromIso, toIso) {
 
 /**
  * Return the immediately preceding period of identical inclusive day count.
- * @param {string} fromIso
- * @param {string} toIso
- * @returns {{ prevFrom: string, prevTo: string, daysCount: number }}
  */
-export function getPreviousPeriod(fromIso, toIso) {
+export function getPreviousPeriod(fromIso: string, toIso: string): PreviousPeriod {
   const daysCount = Math.max(1, diffDays(fromIso, toIso) + 1);
   const prevTo = addDays(fromIso, -1);
   const prevFrom = addDays(prevTo, -(daysCount - 1));
@@ -148,10 +149,8 @@ export function getPreviousPeriod(fromIso, toIso) {
  * Compute the most recent Italian cinema weekend (Thursday-Sunday) on or before latestIso.
  * If latestIso is Thu/Fri/Sat/Sun, returns Thursday..latestIso (current active weekend).
  * If latestIso is Mon/Tue/Wed, returns the immediately preceding Thu..Sun weekend.
- * @param {string} latestIso
- * @returns {{ from: string, to: string }}
  */
-export function getLastWeekendRange(latestIso) {
+export function getLastWeekendRange(latestIso: string): DateRange {
   const d = parseIsoDate(latestIso);
   const day = d.getDay(); // 0=Sun, 1=Mon, ..., 4=Thu, 5=Fri, 6=Sat
   if (day >= 4) {
@@ -175,10 +174,8 @@ export function getLastWeekendRange(latestIso) {
 
 /**
  * Return Monday of latestIso's week through latestIso ("Settimana Corrente" on Cinetel homepage).
- * @param {string} latestIso
- * @returns {{ from: string, to: string }}
  */
-export function getCurrentWeekRange(latestIso) {
+export function getCurrentWeekRange(latestIso: string): DateRange {
   const d = parseIsoDate(latestIso);
   const day = d.getDay(); // 0=Sun, 1=Mon, ...
   const offsetFromMonday = day === 0 ? 6 : day - 1;
@@ -190,10 +187,8 @@ export function getCurrentWeekRange(latestIso) {
 
 /**
  * Return Jan 1 of latestIso's year through latestIso ("Anno Corrente" on Cinetel homepage).
- * @param {string} latestIso
- * @returns {{ from: string, to: string }}
  */
-export function getCurrentYearRange(latestIso) {
+export function getCurrentYearRange(latestIso: string): DateRange {
   return {
     from: `${latestIso.slice(0, 4)}-01-01`,
     to: latestIso
@@ -202,11 +197,8 @@ export function getCurrentYearRange(latestIso) {
 
 /**
  * Shift a YYYY-MM-DD date by deltaYears (clamping Feb 29 to Feb 28 if needed).
- * @param {string} iso
- * @param {number} deltaYears
- * @returns {string}
  */
-export function shiftYearIso(iso, deltaYears) {
+export function shiftYearIso(iso: string, deltaYears: number): string {
   const d = parseIsoDate(iso);
   const targetYear = d.getFullYear() + deltaYears;
   const month = d.getMonth();
@@ -220,10 +212,8 @@ export function shiftYearIso(iso, deltaYears) {
 
 /**
  * Return the most recently completed Italian cinema weekend (Thu–Sun) strictly before todayIso.
- * @param {string} todayIso
- * @returns {{ from: string, to: string }}
  */
-export function getLastCompletedWeekendRange(todayIso) {
+export function getLastCompletedWeekendRange(todayIso: string): DateRange {
   const d = parseIsoDate(todayIso);
   const day = d.getDay(); // 0=Sun, 1=Mon, ...
   const offsetToSun = day === 0 ? -7 : -day;
@@ -237,17 +227,18 @@ export function getLastCompletedWeekendRange(todayIso) {
  * - missingLatest: latest completed Thu–Sun weekend not yet published (diff >= 5 days)
  * - internalGapAfterIds: Set of index item IDs where the next older entry is > 10 days earlier
  * - missingRangesChronological: missing Thu–Sun ranges between oldest archived and lastCompleted
- * @param {Array<{ id: string, from: string, to: string }>} indexItems
- * @param {string} todayIso
  */
-export function detectTop50Gaps(indexItems = [], todayIso) {
+export function detectTop50Gaps(
+  indexItems: Pick<Top50IndexItem, 'id' | 'from' | 'to'>[] = [],
+  todayIso: string
+): Top50GapsResult {
   const lastCompleted = getLastCompletedWeekendRange(todayIso);
   if (!indexItems.length) {
     return {
       lastCompleted,
       missingLatest: lastCompleted,
       missingCountSinceLatest: 1,
-      internalGapAfterIds: new Set(),
+      internalGapAfterIds: new Set<string>(),
       missingRangesChronological: []
     };
   }
@@ -258,7 +249,7 @@ export function detectTop50Gaps(indexItems = [], todayIso) {
   const missingLatest = daysBehind >= 5 ? lastCompleted : null;
   const missingCountSinceLatest = daysBehind >= 5 ? Math.max(1, Math.round(daysBehind / 7)) : 0;
 
-  const internalGapAfterIds = new Set();
+  const internalGapAfterIds = new Set<string>();
   for (let i = 0; i < desc.length - 1; i += 1) {
     const newer = desc[i];
     const older = desc[i + 1];
@@ -268,7 +259,7 @@ export function detectTop50Gaps(indexItems = [], todayIso) {
   }
 
   const oldestTo = desc[desc.length - 1].to;
-  const missingRangesChronological = [];
+  const missingRangesChronological: DateRange[] = [];
   let cursorTo = addDays(oldestTo, 7);
   while (cursorTo <= lastCompleted.to) {
     const covered = desc.some((item) => Math.abs(diffDays(item.to, cursorTo)) <= 3);
@@ -292,14 +283,11 @@ export function detectTop50Gaps(indexItems = [], todayIso) {
 
 /**
  * Enumerate every YYYY-MM-DD date from fromIso through toIso inclusive.
- * @param {string} fromIso
- * @param {string} toIso
- * @returns {string[]}
  */
-export function enumerateDates(fromIso, toIso) {
+export function enumerateDates(fromIso: string, toIso: string): string[] {
   const total = diffDays(fromIso, toIso);
   if (total < 0) return [];
-  const list = [];
+  const list: string[] = [];
   for (let i = 0; i <= total; i += 1) {
     list.push(addDays(fromIso, i));
   }
@@ -309,10 +297,8 @@ export function enumerateDates(fromIso, toIso) {
 /**
  * Return current date and time parts in the Europe/Rome timezone.
  * Falls back to local Date getters if Intl timezone formatting fails.
- * @param {Date} now
- * @returns {{ isoDate: string, hour: number, minute: number, second: number }}
  */
-export function getRomeDateTimeParts(now = new Date()) {
+export function getRomeDateTimeParts(now: Date = new Date()): RomeDateTimeParts {
   try {
     const formatter = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Europe/Rome',
@@ -325,7 +311,7 @@ export function getRomeDateTimeParts(now = new Date()) {
       hourCycle: 'h23'
     });
     const parts = formatter.formatToParts(now);
-    const map = {};
+    const map: Record<string, string> = {};
     for (const part of parts) {
       if (part.type !== 'literal') {
         map[part.type] = part.value;
@@ -349,11 +335,11 @@ export function getRomeDateTimeParts(now = new Date()) {
 
 /**
  * Return true if the current Rome time is strictly before the daily box office release hour.
- * @param {Date} now
- * @param {number} releaseHour
- * @returns {boolean}
  */
-export function isBeforeDailyReleaseHour(now = new Date(), releaseHour = DAILY_RELEASE_HOUR) {
+export function isBeforeDailyReleaseHour(
+  now: Date = new Date(),
+  releaseHour: number = DAILY_RELEASE_HOUR
+): boolean {
   return getRomeDateTimeParts(now).hour < releaseHour;
 }
 
@@ -361,11 +347,11 @@ export function isBeforeDailyReleaseHour(now = new Date(), releaseHour = DAILY_R
  * Return the maximum allowed box office date (YYYY-MM-DD) based on Europe/Rome time:
  * - Before releaseHour (default 06:00): today - 2
  * - From releaseHour onward: today - 1
- * @param {Date} now
- * @param {number} releaseHour
- * @returns {string}
  */
-export function getMaxAvailableBoxOfficeDate(now = new Date(), releaseHour = DAILY_RELEASE_HOUR) {
+export function getMaxAvailableBoxOfficeDate(
+  now: Date = new Date(),
+  releaseHour: number = DAILY_RELEASE_HOUR
+): string {
   const { isoDate, hour } = getRomeDateTimeParts(now);
   return hour < releaseHour ? addDays(isoDate, -2) : addDays(isoDate, -1);
 }
@@ -373,11 +359,11 @@ export function getMaxAvailableBoxOfficeDate(now = new Date(), releaseHour = DAI
 /**
  * Return milliseconds remaining until releaseHour:00:05 Rome time.
  * Returns 0 if already at or past releaseHour today.
- * @param {Date} now
- * @param {number} releaseHour
- * @returns {number}
  */
-export function msUntilDailyRelease(now = new Date(), releaseHour = DAILY_RELEASE_HOUR) {
+export function msUntilDailyRelease(
+  now: Date = new Date(),
+  releaseHour: number = DAILY_RELEASE_HOUR
+): number {
   const { hour, minute, second } = getRomeDateTimeParts(now);
   if (hour >= releaseHour) return 0;
   return (((releaseHour - hour) * 3600) - (minute * 60) - second + 5) * 1000;
@@ -385,9 +371,8 @@ export function msUntilDailyRelease(now = new Date(), releaseHour = DAILY_RELEAS
 
 /**
  * Return structured Italian calendar parts for a YYYY-MM-DD date.
- * @param {string} iso
  */
-export function getItalianDateParts(iso) {
+export function getItalianDateParts(iso: string): ItalianDateParts {
   const d = parseIsoDate(iso);
   const weekdayIndex = d.getDay();
   const monthIndex = d.getMonth();

@@ -11,8 +11,105 @@ import {
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-function parseArgs(argv) {
-  const opts = {
+interface BuildOptions {
+  dataDir: string;
+  publicDir: string;
+  outDir: string;
+}
+
+interface CinetelState {
+  schemaVersion?: number;
+  earliestApiDate?: string;
+  oldestSyncedDate?: string;
+  latestSyncedDate?: string;
+  backfillComplete?: boolean;
+  missingHistoricalDaysCount?: number;
+  lastRunAt?: string;
+}
+
+interface CinetelMeta {
+  schemaVersion?: number;
+}
+
+interface CinetelFilmRecord {
+  progFilm: number;
+  titolo?: string;
+  primaProg?: string;
+  nazione?: string;
+  distribuzione?: string;
+  allIncasso?: number;
+  allPresenze?: number;
+  firstTop10Date?: string;
+  lastTop10Date?: string;
+  anchorDate?: string;
+  peakPos?: number;
+  daysInTop10?: number;
+  bestDayDate?: string;
+  bestDayIncasso?: number;
+  bestDayPresenze?: number;
+  lastTotalChangeDate?: string | null;
+  lastCheckedDate?: string;
+  imdbId?: string | null;
+  genres?: string[];
+}
+
+interface DailyEntry {
+  pos?: number;
+  progFilm: number;
+  incasso?: number;
+  presenze?: number;
+  anteprima?: boolean;
+}
+
+interface SnapshotEntry {
+  progFilm: number;
+  allIncasso?: number;
+  allPresenze?: number;
+  sourceDate?: string;
+}
+
+interface MymoviesFilmRecord {
+  slug?: string;
+  url?: string;
+  titolo?: string;
+  regia?: string;
+  genere?: string;
+  nazione?: string;
+  anno?: number | string | null;
+  posterUrl?: string;
+  allIncasso?: number;
+  peakPos?: number;
+  weeksInTop20?: number;
+  firstWeekend?: string;
+  lastWeekend?: string;
+  bestWeekendDate?: string;
+  bestWeekendIncasso?: number;
+}
+
+interface MymoviesWeekendRow {
+  pos?: number;
+  slug: string;
+  incassoWeekend?: number;
+  incassoTotale?: number;
+}
+
+interface MymoviesWeekendRecord {
+  empty?: boolean;
+  films?: MymoviesWeekendRow[];
+}
+
+interface MymoviesState {
+  oldestSyncedWeekend?: string;
+  latestSyncedWeekend?: string;
+}
+
+interface YearlyFile<T> {
+  year: string;
+  data: Record<string, T>;
+}
+
+function parseArgs(argv: string[]): BuildOptions {
+  const opts: BuildOptions = {
     dataDir: join(process.cwd(), 'data', 'cinetel'),
     publicDir: join(process.cwd(), 'public', 'data', 'cinetel'),
     outDir: join(process.cwd(), 'build')
@@ -35,25 +132,25 @@ function parseArgs(argv) {
   return opts;
 }
 
-function readJsonSafe(filePath, fallback) {
+function readJsonSafe<T>(filePath: string, fallback: T): T {
   if (!existsSync(filePath)) return fallback;
-  return JSON.parse(readFileSync(filePath, 'utf8'));
+  return JSON.parse(readFileSync(filePath, 'utf8')) as T;
 }
 
-function loadYearlyDir(dirPath) {
-  const byYear = [];
+function loadYearlyDir<T>(dirPath: string): YearlyFile<T>[] {
+  const byYear: YearlyFile<T>[] = [];
   if (!existsSync(dirPath)) return byYear;
   const files = readdirSync(dirPath)
     .filter((f) => /^\d{4}\.json$/.test(f))
     .sort();
   for (const file of files) {
-    const data = readJsonSafe(join(dirPath, file), {});
+    const data = readJsonSafe<Record<string, T>>(join(dirPath, file), {});
     byYear.push({ year: file.slice(0, 4), data });
   }
   return byYear;
 }
 
-function csvEscape(value) {
+function csvEscape(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return '';
   const str = String(value);
   if (/[",\n\r]/.test(str)) {
@@ -62,7 +159,7 @@ function csvEscape(value) {
   return str;
 }
 
-function removeIfExists(filePath) {
+function removeIfExists(filePath: string): void {
   try {
     if (existsSync(filePath)) rmSync(filePath, { force: true });
   } catch {
@@ -70,7 +167,7 @@ function removeIfExists(filePath) {
   }
 }
 
-function buildSchema(db) {
+function buildSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE meta (
       key TEXT PRIMARY KEY,
@@ -188,13 +285,13 @@ function buildSchema(db) {
   `);
 }
 
-function formatBytes(bytes) {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function main() {
+function main(): void {
   const opts = parseArgs(process.argv.slice(2));
   const dailyDir = join(opts.dataDir, 'daily');
   const snapshotsDir = join(opts.dataDir, 'snapshots');
@@ -204,17 +301,17 @@ function main() {
 
   mkdirSync(opts.outDir, { recursive: true });
 
-  const state = readJsonSafe(statePath, {});
-  const meta = readJsonSafe(metaPath, {});
-  const films = readJsonSafe(filmsPath, []);
-  const dailyYears = loadYearlyDir(dailyDir);
-  const snapshotYears = loadYearlyDir(snapshotsDir);
+  const state = readJsonSafe<CinetelState>(statePath, {});
+  const meta = readJsonSafe<CinetelMeta>(metaPath, {});
+  const films = readJsonSafe<CinetelFilmRecord[]>(filmsPath, []);
+  const dailyYears = loadYearlyDir<DailyEntry[]>(dailyDir);
+  const snapshotYears = loadYearlyDir<SnapshotEntry[]>(snapshotsDir);
 
   const mmDataDir = join(process.cwd(), 'data', 'mymovies');
   const mmPublicDir = join(process.cwd(), 'public', 'data', 'mymovies');
-  const mmFilms = readJsonSafe(join(mmPublicDir, 'films.json'), []);
-  const mmWeekendsYears = loadYearlyDir(join(mmDataDir, 'weekends'));
-  const mmState = readJsonSafe(join(mmDataDir, 'state.json'), {});
+  const mmFilms = readJsonSafe<MymoviesFilmRecord[]>(join(mmPublicDir, 'films.json'), []);
+  const mmWeekendsYears = loadYearlyDir<MymoviesWeekendRecord>(join(mmDataDir, 'weekends'));
+  const mmState = readJsonSafe<MymoviesState>(join(mmDataDir, 'state.json'), {});
 
   const dbFinalPath = join(opts.outDir, 'cinetel-boxoffice.sqlite');
   const dbTmpPath = `${dbFinalPath}.tmp`;
@@ -282,11 +379,11 @@ function main() {
       VALUES (?, ?, ?, ?, ?)
     `);
 
-    const filmIdSet = new Set();
+    const filmIdSet = new Set<number>();
 
     db.exec('BEGIN');
     try {
-      const metaEntries = {
+      const metaEntries: Record<string, string | number> = {
         schema_version: state.schemaVersion ?? meta.schemaVersion ?? 1,
         earliest_api_date: state.earliestApiDate ?? '1994-08-01',
         oldest_synced_date: state.oldestSyncedDate ?? '',
@@ -373,7 +470,7 @@ function main() {
         }
       }
 
-      const mmSlugSet = new Set();
+      const mmSlugSet = new Set<string>();
       for (const mf of mmFilms) {
         if (!mf?.slug) continue;
         mmSlugSet.add(mf.slug);
@@ -426,7 +523,9 @@ function main() {
       throw new Error(`Foreign key check fallito: ${fkErrors.length} violazioni.`);
     }
 
-    const integrityRow = db.prepare('PRAGMA integrity_check').get();
+    const integrityRow = db.prepare('PRAGMA integrity_check').get() as
+      | { integrity_check?: string }
+      | undefined;
     if (!integrityRow || integrityRow.integrity_check !== 'ok') {
       throw new Error(`Integrity check fallito: ${JSON.stringify(integrityRow)}`);
     }

@@ -1,4 +1,9 @@
-import { addDays, todayIsoDate } from './dates.js';
+import type {
+  BoxOfficeFilm,
+  CinetelConfiguration,
+  DailySeriesPoint
+} from '../types/boxoffice.ts';
+import { addDays, todayIsoDate } from './dates.ts';
 
 export const CINETEL_ROOT_URL = 'https://api30.cinetel.it/api/Home';
 export const CINETEL_API_BASE = `${CINETEL_ROOT_URL}/boxoffice`;
@@ -6,36 +11,63 @@ export const CINETEL_CONFIG_URL = `${CINETEL_ROOT_URL}/configuration`;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const STORAGE_PREFIX = 'cinetel_bo_v1:';
 
-const memoryCache = new Map();
+interface CacheEntry<T> {
+  ts: number;
+  data: T;
+}
+
+export interface FetchOptions {
+  signal?: AbortSignal;
+  skipCache?: boolean;
+}
+
+export interface FetchBoxOfficeOptions extends FetchOptions {
+  orderByPresenze?: boolean;
+  flag?: boolean;
+}
+
+export interface FetchDailySeriesOptions {
+  flag?: boolean;
+  signal?: AbortSignal;
+  concurrency?: number;
+}
+
+export interface ResolvedDailySeriesPoint extends DailySeriesPoint {
+  totalIncasso: number;
+  totalPresenze: number;
+}
+
+const memoryCache = new Map<string, CacheEntry<unknown>>();
 
 /**
  * Build the official Cinetel box office endpoint URL.
- * @param {string} from
- * @param {string} to
- * @param {boolean} orderByPresenze - ASP.NET Core boolean parameter `OrderByPresenze`
- * @returns {string}
  */
-export function buildBoxOfficeUrl(from, to, orderByPresenze = false) {
+export function buildBoxOfficeUrl(from: string, to: string, orderByPresenze = false): string {
   return `${CINETEL_API_BASE}/${from}/${to}/${orderByPresenze ? 'true' : 'false'}`;
 }
 
-function shouldCacheEmptyResponse(to) {
+function shouldCacheEmptyResponse(to: string): boolean {
   return to < addDays(todayIsoDate(), -2);
 }
 
-function readCache(key) {
+function readCache<T>(key: string): T | null {
   const now = Date.now();
   const mem = memoryCache.get(key);
   if (mem && now - mem.ts < CACHE_TTL_MS) {
-    return mem.data;
+    return mem.data as T;
   }
   if (typeof sessionStorage !== 'undefined') {
     try {
       const raw = sessionStorage.getItem(STORAGE_PREFIX + key);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && now - parsed.ts < CACHE_TTL_MS && parsed.data !== undefined) {
-          memoryCache.set(key, parsed);
+        const parsed = JSON.parse(raw) as Partial<CacheEntry<T>> | null;
+        if (
+          parsed &&
+          typeof parsed.ts === 'number' &&
+          now - parsed.ts < CACHE_TTL_MS &&
+          parsed.data !== undefined
+        ) {
+          memoryCache.set(key, { ts: parsed.ts, data: parsed.data });
           return parsed.data;
         }
       }
@@ -46,8 +78,8 @@ function readCache(key) {
   return null;
 }
 
-function writeCache(key, data) {
-  const entry = { ts: Date.now(), data };
+function writeCache<T>(key: string, data: T): void {
+  const entry: CacheEntry<T> = { ts: Date.now(), data };
   memoryCache.set(key, entry);
   if (typeof sessionStorage !== 'undefined') {
     try {
@@ -58,33 +90,37 @@ function writeCache(key, data) {
   }
 }
 
-function normalizeItems(raw) {
+function normalizeItems(raw: unknown): BoxOfficeFilm[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((item, idx) => ({
-    progFilm: Number(item.progFilm),
-    pos: Number(item.pos ?? idx + 1),
-    titolo: String(item.titolo ?? '').trim(),
-    primaProg: item.primaProg ? String(item.primaProg) : '',
-    nazione: String(item.nazione ?? 'N/D').trim().toUpperCase(),
-    distribuzione: String(item.distribuzione ?? 'N/D').trim(),
-    incasso: Number(item.incasso) || 0,
-    presenze: Number(item.presenze) || 0,
-    allIncasso: Number(item.allIncasso) || 0,
-    allPresenze: Number(item.allPresenze) || 0,
-    incassoGGMenoUno: Number(item.incassoGGMenoUno) || 0,
-    numSale: Number(item.numSale) || 0,
-    anteprima: Boolean(item.anteprima)
-  }));
+  return raw.map((entry, idx) => {
+    const item = (entry ?? {}) as Record<string, unknown>;
+    return {
+      progFilm: Number(item.progFilm),
+      pos: Number(item.pos ?? idx + 1),
+      titolo: String(item.titolo ?? '').trim(),
+      primaProg: item.primaProg ? String(item.primaProg) : '',
+      nazione: String(item.nazione ?? 'N/D').trim().toUpperCase(),
+      distribuzione: String(item.distribuzione ?? 'N/D').trim(),
+      incasso: Number(item.incasso) || 0,
+      presenze: Number(item.presenze) || 0,
+      allIncasso: Number(item.allIncasso) || 0,
+      allPresenze: Number(item.allPresenze) || 0,
+      incassoGGMenoUno: Number(item.incassoGGMenoUno) || 0,
+      numSale: Number(item.numSale) || 0,
+      anteprima: Boolean(item.anteprima)
+    };
+  });
 }
 
 /**
  * Fetch official Cinetel homepage configuration (season dates and latest consolidated date).
- * @param {{ signal?: AbortSignal, skipCache?: boolean }} options
- * @returns {Promise<{ currentSeasonDateFrom: string, currentSeasonDateTo: string, previousSeasonDateFrom: string, previousSeasonDateTo: string }>}
  */
-export async function fetchConfiguration({ signal, skipCache = false } = {}) {
+export async function fetchConfiguration({
+  signal,
+  skipCache = false
+}: FetchOptions = {}): Promise<CinetelConfiguration> {
   if (!skipCache) {
-    const cached = readCache(CINETEL_CONFIG_URL);
+    const cached = readCache<CinetelConfiguration>(CINETEL_CONFIG_URL);
     if (cached) return cached;
   }
 
@@ -98,8 +134,8 @@ export async function fetchConfiguration({ signal, skipCache = false } = {}) {
     throw new Error(`Errore configurazione Cinetel (${res.status} ${res.statusText})`);
   }
 
-  const raw = await res.json();
-  const normalized = {
+  const raw = (await res.json()) as Record<string, unknown>;
+  const normalized: CinetelConfiguration = {
     currentSeasonDateFrom: String(raw.currentSeasonDateFrom || '').slice(0, 10),
     currentSeasonDateTo: String(raw.currentSeasonDateTo || '').slice(0, 10),
     previousSeasonDateFrom: String(raw.previousSeasonDateFrom || '').slice(0, 10),
@@ -111,20 +147,16 @@ export async function fetchConfiguration({ signal, skipCache = false } = {}) {
 
 /**
  * Fetch box office data for a date range. Handles HTTP 204 No Content and empty bodies safely.
- * @param {string} from
- * @param {string} to
- * @param {{ orderByPresenze?: boolean, flag?: boolean, signal?: AbortSignal, skipCache?: boolean }} options
- * @returns {Promise<Array>}
  */
 export async function fetchBoxOffice(
-  from,
-  to,
-  { orderByPresenze, flag = false, signal, skipCache = false } = {}
-) {
+  from: string,
+  to: string,
+  { orderByPresenze, flag = false, signal, skipCache = false }: FetchBoxOfficeOptions = {}
+): Promise<BoxOfficeFilm[]> {
   const orderFlag = orderByPresenze ?? flag ?? false;
   const url = buildBoxOfficeUrl(from, to, orderFlag);
   if (!skipCache) {
-    const cached = readCache(url);
+    const cached = readCache<BoxOfficeFilm[]>(url);
     if (cached) return cached;
   }
 
@@ -136,7 +168,7 @@ export async function fetchBoxOffice(
 
   if (res.status === 204) {
     if (shouldCacheEmptyResponse(to)) {
-      writeCache(url, []);
+      writeCache<BoxOfficeFilm[]>(url, []);
     }
     return [];
   }
@@ -148,16 +180,17 @@ export async function fetchBoxOffice(
   const text = await res.text();
   if (!text || !text.trim()) {
     if (shouldCacheEmptyResponse(to)) {
-      writeCache(url, []);
+      writeCache<BoxOfficeFilm[]>(url, []);
     }
     return [];
   }
 
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    throw new Error(`Risposta JSON Cinetel non valida: ${err.message}`);
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Risposta JSON Cinetel non valida: ${msg}`);
   }
 
   const normalized = normalizeItems(parsed);
@@ -167,12 +200,12 @@ export async function fetchBoxOffice(
 
 /**
  * Step backward from startIso until a non-empty Cinetel response is found.
- * @param {string} startIso
- * @param {number} maxLookbackDays
- * @param {AbortSignal} signal
- * @returns {Promise<{ latestDate: string | null, items: Array }>}
  */
-export async function findLatestAvailableDate(startIso, maxLookbackDays = 10, signal) {
+export async function findLatestAvailableDate(
+  startIso: string,
+  maxLookbackDays = 10,
+  signal?: AbortSignal
+): Promise<{ latestDate: string | null; items: BoxOfficeFilm[] }> {
   for (let offset = 0; offset <= maxLookbackDays; offset += 1) {
     const candidate = addDays(startIso, -offset);
     const items = await fetchBoxOffice(candidate, candidate, {
@@ -188,16 +221,16 @@ export async function findLatestAvailableDate(startIso, maxLookbackDays = 10, si
 
 /**
  * Fetch single-day box office snapshots for an array of dates using bounded concurrency.
- * @param {string[]} dates
- * @param {{ flag?: boolean, signal?: AbortSignal, concurrency?: number }} options
- * @returns {Promise<Array<{ date: string, items: Array, totalIncasso: number, totalPresenze: number }>>}
  */
-export async function fetchDailySeries(dates, { flag = false, signal, concurrency = 4 } = {}) {
+export async function fetchDailySeries(
+  dates: string[],
+  { flag = false, signal, concurrency = 4 }: FetchDailySeriesOptions = {}
+): Promise<ResolvedDailySeriesPoint[]> {
   if (!dates.length) return [];
-  const results = new Array(dates.length);
+  const results = new Array<ResolvedDailySeriesPoint>(dates.length);
   let cursor = 0;
 
-  async function worker() {
+  async function worker(): Promise<void> {
     while (cursor < dates.length) {
       const idx = cursor;
       cursor += 1;

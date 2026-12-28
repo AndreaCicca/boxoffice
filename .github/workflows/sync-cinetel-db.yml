@@ -93,26 +93,26 @@ jobs:
             ARGS+=(--backfill-days 1500 --active-lookback-days 365)
           fi
 
-          node scripts/sync-cinetel-db.mjs "${ARGS[@]}"
+          node scripts/sync-cinetel-db.ts "${ARGS[@]}"
 
       - name: Enrich film genres (IMDb datasets)
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.refresh_genres }}" = "true" ]; then
-            node scripts/enrich-cinetel-genres.mjs --retry-unmatched
+            node scripts/enrich-cinetel-genres.ts --retry-unmatched
           else
-            node scripts/enrich-cinetel-genres.mjs
+            node scripts/enrich-cinetel-genres.ts
           fi
 
       - name: Sync MYmovies Top 20 Italia
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.backfill_mymovies }}" = "true" ]; then
-            node scripts/sync-mymovies-top20.mjs --backfill-all
+            node scripts/sync-mymovies-top20.ts --backfill-all
           else
-            node scripts/sync-mymovies-top20.mjs --backfill-weeks 52 --recent-weeks 3
+            node scripts/sync-mymovies-top20.ts --backfill-weeks 52 --recent-weeks 3
           fi
 
       - name: Build SQLite database and CSV export
-        run: node scripts/build-cinetel-sqlite.mjs
+        run: node scripts/build-cinetel-sqlite.ts
 
       - name: Commit and push updated JSON database to main
         run: |

@@ -6,19 +6,22 @@
   "description": "Dashboard interattiva e report automatico sul Box Office italiano dai dati live Cinetel",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "report": "node scripts/generate-report.mjs",
-    "sync:top50": "node scripts/sync-cinecitta-top50.mjs",
-    "sync:db": "node scripts/sync-cinetel-db.mjs",
-    "enrich:genres": "node scripts/enrich-cinetel-genres.mjs",
-    "sync:mymovies": "node scripts/sync-mymovies-top20.mjs",
-    "build:db": "node scripts/build-cinetel-sqlite.mjs"
+    "report": "node scripts/generate-report.ts",
+    "sync:top50": "node scripts/sync-cinecitta-top50.ts",
+    "sync:db": "node scripts/sync-cinetel-db.ts",
+    "enrich:genres": "node scripts/enrich-cinetel-genres.ts",
+    "sync:mymovies": "node scripts/sync-mymovies-top20.ts",
+    "build:db": "node scripts/build-cinetel-sqlite.ts"
   },
   "dependencies": {
     "chart.js": "^4.4.7"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
     "vite": "^6.0.11"
   }
 }

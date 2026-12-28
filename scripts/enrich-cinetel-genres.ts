@@ -7,7 +7,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { createInterface, type Interface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 
@@ -21,7 +21,7 @@ const ALLOWED_TYPES = new Set([
   'tvMiniSeries'
 ]);
 
-const GENRE_MAP_IT = {
+const GENRE_MAP_IT: Record<string, string> = {
   Animation: 'Animazione',
   Action: 'Azione',
   Adventure: 'Avventura',
@@ -58,8 +58,57 @@ const LIVE_MUSIC_RE = /\b(?:live|tour|concert\w*|opera|balletto|show|arena|stadi
 const ANIME_FALLBACK_RE =
   /\b(?:madoka|gundam|evangelion|naruto|one\s+piece|dragon\s+ball|demon\s+slayer|jujutsu|pokemon|pokémon|ghibli|totoro|miyazaki|shinkai|lupin|ken\s+il\s+guerriero|conan|ghost\s+in\s+the\s+shell|akira|berserk|bleach|sailor\s+moon|doraemon|yu-?gi-?oh|attack\s+on\s+titan|attacco\s+dei\s+giganti|chainsaw\s+man|spy\s*x\s*family|slam\s+dunk|haikyu|solo\s+leveling|suzume|your\s+name|weathering\s+with\s+you|perfect\s+blue|paprika|mononoke|howl|ponyo|porco\s+rosso|nausicaa|nausicaä|inuyasha|saint\s+seiya|cavalieri\s+dello\s+zodiaco|yu\s+yu\s+hakusho|digimon|yo-?kai|eva\s+0|mazinga|goldrake|jeeg|daitarn|capitan\s+harlock)\b/i;
 
-function parseArgs(argv) {
-  const opts = {
+type KeyKind = 'paren' | 'main' | 'prefix';
+
+interface EnrichOptions {
+  force: boolean;
+  retryUnmatched: boolean;
+  cacheDir: string | null;
+  dataDir: string;
+  publicDir: string;
+}
+
+interface FilmRecord {
+  progFilm: number;
+  titolo?: string;
+  primaProg?: string;
+  firstTop10Date?: string;
+  nazione?: string;
+  daysInTop10?: number;
+  imdbId?: string | null;
+  genres?: string[];
+  [key: string]: unknown;
+}
+
+interface GenreCacheEntry {
+  imdbId: string | null;
+  imdbYear: number | null;
+  genres: string[];
+  isRerelease: boolean;
+  isEvent: boolean;
+}
+
+interface ImdbCandidate {
+  tconst: string;
+  titleType: string;
+  year: number | null;
+  rawGenres: string;
+  votes: number;
+}
+
+interface CategoryCount {
+  name: string;
+  count: number;
+}
+
+interface GenresCoverage {
+  matchedImdb: number;
+  withGenres: number;
+  total: number;
+}
+
+function parseArgs(argv: string[]): EnrichOptions {
+  const opts: EnrichOptions = {
     force: false,
     retryUnmatched: false,
     cacheDir: null,
@@ -88,30 +137,30 @@ function parseArgs(argv) {
   return opts;
 }
 
-function readJsonSafe(filePath, fallback) {
+function readJsonSafe<T>(filePath: string, fallback: T): T {
   if (!existsSync(filePath)) return fallback;
   try {
-    return JSON.parse(readFileSync(filePath, 'utf8'));
+    return JSON.parse(readFileSync(filePath, 'utf8')) as T;
   } catch {
     return fallback;
   }
 }
 
-function serializeObjectByNumericKey(obj) {
+function serializeObjectByNumericKey(obj: Record<string, GenreCacheEntry>): string {
   const keys = Object.keys(obj).sort((a, b) => Number(a) - Number(b));
   if (!keys.length) return '{}\n';
   const lines = keys.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(obj[k])}`);
   return `{\n${lines.join(',\n')}\n}\n`;
 }
 
-function serializeFilmsArray(films) {
+function serializeFilmsArray(films: FilmRecord[]): string {
   const list = [...films].sort((a, b) => Number(a.progFilm) - Number(b.progFilm));
   if (!list.length) return '[]\n';
   const lines = list.map((f) => `  ${JSON.stringify(f)}`);
   return `[\n${lines.join(',\n')}\n]\n`;
 }
 
-function normalizeKey(raw) {
+function normalizeKey(raw: string): string {
   return String(raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -123,20 +172,26 @@ function normalizeKey(raw) {
     .trim();
 }
 
-function cleanEditionSuffix(str) {
+function cleanEditionSuffix(str: string): string {
   return String(str || '')
     .replace(/\s*[-–—:]\s*\d+(?:st|nd|rd|th|°)?\s+anniversar\w*.*$/i, '')
-    .replace(/\s*[-–—:]\s*(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|ed\.\s*spec\w*|edizione\s+speciale|director'?s?\s+cut|extended(?:\s+cut|\s+edition)?).*$/i, '')
+    .replace(
+      /\s*[-–—:]\s*(?:ried\.?|riedizione|re-?release|4k|2k|3d|restaur\w*|ed\.\s*spec\w*|edizione\s+speciale|director'?s?\s+cut|extended(?:\s+cut|\s+edition)?).*$/i,
+      ''
+    )
     .replace(/\s*[-–—:]\s*(?:il\s+film|the\s+movie)\s*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function extractTitleKeys(rawTitle) {
-  const keys = new Map(); // key -> best kind ('paren' | 'main' | 'prefix')
-  const priority = { paren: 3, main: 2, prefix: 1 };
+function extractTitleKeys(rawTitle: string): {
+  keys: { key: string; kind: KeyKind }[];
+  isExplicitEventOrRerelease: boolean;
+} {
+  const keys = new Map<string, KeyKind>();
+  const priority: Record<KeyKind, number> = { paren: 3, main: 2, prefix: 1 };
 
-  const add = (text, kind) => {
+  const add = (text: string, kind: KeyKind) => {
     const key = normalizeKey(text);
     if (key.length < 2) return;
     if (kind === 'prefix' && key.length < 4) return;
@@ -151,7 +206,7 @@ function extractTitleKeys(rawTitle) {
 
   // Extract parenthetical groups (often original EN/JP titles)
   const parenRegex = /\(([^()]+)\)/g;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = parenRegex.exec(title)) !== null) {
     const inner = match[1].trim();
     if (!inner || inner.endsWith('...') || inner.endsWith('…')) continue;
@@ -169,7 +224,9 @@ function extractTitleKeys(rawTitle) {
   // Main title outside parentheses
   const withoutParens = cleanEditionSuffix(title.replace(/\([^)]*\)?/g, ' '));
   add(withoutParens, 'main');
-  const withoutParensNoFilm = withoutParens.replace(/\s*[-–—:]\s*(?:il\s+film|the\s+movie)\s*$/i, '').trim();
+  const withoutParensNoFilm = withoutParens
+    .replace(/\s*[-–—:]\s*(?:il\s+film|the\s+movie)\s*$/i, '')
+    .trim();
   if (withoutParensNoFilm && withoutParensNoFilm !== withoutParens) {
     add(withoutParensNoFilm, 'main');
   }
@@ -180,19 +237,23 @@ function extractTitleKeys(rawTitle) {
     add(dashSplit, 'prefix');
   }
 
-  // Roman/arabic normalization fallback for sequels (e.g. "parte 2" / "ii")
   const list = [...keys.entries()].map(([key, kind]) => ({ key, kind }));
   return { keys: list, isExplicitEventOrRerelease };
 }
 
-function getCinetelYear(film) {
+function getCinetelYear(film: FilmRecord): number | null {
   const iso = film.primaProg || film.firstTop10Date || '';
   const y = Number(String(iso).slice(0, 4));
   return Number.isFinite(y) && y >= 1900 ? y : null;
 }
 
-function translateGenres(rawGenresStr, film, imdbYear, isExplicitEventOrRerelease) {
-  const out = new Set();
+function translateGenres(
+  rawGenresStr: string,
+  film: FilmRecord,
+  imdbYear: number | null,
+  isExplicitEventOrRerelease: boolean
+): { genres: string[]; isRerelease: boolean; isEvent: boolean } {
+  const out = new Set<string>();
 
   if (rawGenresStr && rawGenresStr !== '\\N') {
     for (const raw of rawGenresStr.split(',')) {
@@ -228,7 +289,7 @@ function translateGenres(rawGenresStr, film, imdbYear, isExplicitEventOrRereleas
   };
 }
 
-async function openDatasetLines(filename, cacheDir) {
+async function openDatasetLines(filename: string, cacheDir: string | null): Promise<Interface> {
   if (cacheDir) {
     const localPath = join(cacheDir, filename);
     if (existsSync(localPath)) {
@@ -252,13 +313,13 @@ async function openDatasetLines(filename, cacheDir) {
   }
 
   const gz = createGunzip();
-  const webReadable = Readable.fromWeb(res.body);
+  const webReadable = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
   webReadable.on('error', (err) => gz.destroy(err));
   webReadable.pipe(gz);
   return createInterface({ input: gz, crlfDelay: Infinity });
 }
 
-function writeStepSummary(lines) {
+function writeStepSummary(lines: string[]): void {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
   try {
@@ -268,8 +329,11 @@ function writeStepSummary(lines) {
   }
 }
 
-function computeCategories(films) {
-  const counts = new Map();
+function computeCategories(films: FilmRecord[]): {
+  categories: CategoryCount[];
+  genresCoverage: GenresCoverage;
+} {
+  const counts = new Map<string, number>();
   let matchedImdb = 0;
   let withGenres = 0;
 
@@ -296,7 +360,17 @@ function computeCategories(films) {
   };
 }
 
-function applyCacheToFilmsAndMeta({ films, cache, filmsPath, metaPath }) {
+function applyCacheToFilmsAndMeta({
+  films,
+  cache,
+  filmsPath,
+  metaPath
+}: {
+  films: FilmRecord[];
+  cache: Record<string, GenreCacheEntry>;
+  filmsPath: string;
+  metaPath: string;
+}): { categories: CategoryCount[]; genresCoverage: GenresCoverage } {
   for (const film of films) {
     const entry = cache[String(film.progFilm)];
     if (entry) {
@@ -310,7 +384,7 @@ function applyCacheToFilmsAndMeta({ films, cache, filmsPath, metaPath }) {
 
   writeFileSync(filmsPath, serializeFilmsArray(films), 'utf8');
 
-  const meta = readJsonSafe(metaPath, {});
+  const meta = readJsonSafe<Record<string, unknown>>(metaPath, {});
   const { categories, genresCoverage } = computeCategories(films);
   meta.categories = categories;
   meta.genresCoverage = genresCoverage;
@@ -319,7 +393,7 @@ function applyCacheToFilmsAndMeta({ films, cache, filmsPath, metaPath }) {
   return { categories, genresCoverage };
 }
 
-async function main() {
+async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
   const filmsPath = join(opts.publicDir, 'films.json');
   const metaPath = join(opts.publicDir, 'meta.json');
@@ -328,13 +402,15 @@ async function main() {
   mkdirSync(opts.dataDir, { recursive: true });
   mkdirSync(opts.publicDir, { recursive: true });
 
-  const films = readJsonSafe(filmsPath, []);
+  const films = readJsonSafe<FilmRecord[]>(filmsPath, []);
   if (!Array.isArray(films) || !films.length) {
     console.log('Nessun film presente in films.json — arricchimento saltato.');
     return;
   }
 
-  const cache = opts.force ? {} : readJsonSafe(cachePath, {});
+  const cache: Record<string, GenreCacheEntry> = opts.force
+    ? {}
+    : readJsonSafe<Record<string, GenreCacheEntry>>(cachePath, {});
 
   const pending = films.filter((f) => {
     const key = String(f.progFilm);
@@ -354,9 +430,9 @@ async function main() {
 
   console.log(`Arricchimento generi per ${pending.length} film (su ${films.length} totali)...`);
 
-  const wantedKeys = new Set();
+  const wantedKeys = new Set<string>();
   const filmMetaList = pending.map((film) => {
-    const extracted = extractTitleKeys(film.titolo);
+    const extracted = extractTitleKeys(film.titolo || '');
     for (const { key } of extracted.keys) {
       wantedKeys.add(key);
     }
@@ -371,7 +447,7 @@ async function main() {
 
   // Pass 1: title.akas.tsv.gz (IT / original titles)
   console.log('[Pass 1/3] Scansione title.akas.tsv.gz...');
-  const akaMatches = new Map(); // tconst -> Map<key, flags> (1=IT, 2=orig)
+  const akaMatches = new Map<string, Map<string, number>>(); // tconst -> Map<key, flags> (1=IT, 2=orig)
   let akaLines = 0;
   const akaRl = await openDatasetLines('title.akas.tsv.gz', opts.cacheDir);
   let isHeader = true;
@@ -401,14 +477,16 @@ async function main() {
     const prevFlag = keyMap.get(norm) || 0;
     keyMap.set(norm, prevFlag | (isIt ? 1 : 0) | (isOrig ? 2 : 0));
   }
-  console.log(`  Scansionate ${akaLines.toLocaleString('it-IT')} righe akas -> ${akaMatches.size.toLocaleString('it-IT')} titoli candidati.`);
+  console.log(
+    `  Scansionate ${akaLines.toLocaleString('it-IT')} righe akas -> ${akaMatches.size.toLocaleString('it-IT')} titoli candidati.`
+  );
 
   // Pass 2: title.basics.tsv.gz
   console.log('[Pass 2/3] Scansione title.basics.tsv.gz...');
-  const candidateByTconst = new Map();
-  const candidatesByKey = new Map(); // key -> Array<{ cand, flags }> (4=primary, 8=original, 1=itAka, 2=origAka)
+  const candidateByTconst = new Map<string, ImdbCandidate>();
+  const candidatesByKey = new Map<string, { cand: ImdbCandidate; flags: number }[]>();
 
-  const linkKey = (key, cand, flag) => {
+  const linkKey = (key: string, cand: ImdbCandidate, flag: number) => {
     let arr = candidatesByKey.get(key);
     if (!arr) {
       arr = [];
@@ -459,10 +537,10 @@ async function main() {
     if (!akaMap && !matchPrimary && !matchOriginal && !afterColonPrimary) continue;
 
     const startYear = cols[5] && cols[5] !== '\\N' ? Number(cols[5]) : null;
-    const cand = {
+    const cand: ImdbCandidate = {
       tconst,
       titleType,
-      year: Number.isFinite(startYear) ? startYear : null,
+      year: startYear !== null && Number.isFinite(startYear) ? startYear : null,
       rawGenres,
       votes: 0
     };
@@ -478,7 +556,9 @@ async function main() {
     if (afterColonPrimary) linkKey(afterColonPrimary, cand, 16);
   }
   akaMatches.clear();
-  console.log(`  Scansionate ${basicsLines.toLocaleString('it-IT')} righe basics -> ${candidateByTconst.size.toLocaleString('it-IT')} candidati validi.`);
+  console.log(
+    `  Scansionate ${basicsLines.toLocaleString('it-IT')} righe basics -> ${candidateByTconst.size.toLocaleString('it-IT')} candidati validi.`
+  );
 
   // Pass 3: title.ratings.tsv.gz
   console.log('[Pass 3/3] Scansione title.ratings.tsv.gz...');
@@ -503,10 +583,10 @@ async function main() {
   let newlyMatched = 0;
   for (const item of filmMetaList) {
     const { film, keys, isExplicitEventOrRerelease, cinetelYear } = item;
-    let bestCand = null;
+    let bestCand: ImdbCandidate | null = null;
     let bestScore = -Infinity;
 
-    const seenForFilm = new Map(); // cand -> { bonus, isWeakMatch }
+    const seenForFilm = new Map<ImdbCandidate, { bonus: number; isWeakMatch: boolean }>();
     for (const { key, kind } of keys) {
       const entries = candidatesByKey.get(key);
       if (!entries) continue;
@@ -541,7 +621,11 @@ async function main() {
         }
 
         const prev = seenForFilm.get(cand);
-        if (!prev || matchBonus > prev.bonus || (matchBonus === prev.bonus && !isWeakMatch && prev.isWeakMatch)) {
+        if (
+          !prev ||
+          matchBonus > prev.bonus ||
+          (matchBonus === prev.bonus && !isWeakMatch && prev.isWeakMatch)
+        ) {
           seenForFilm.set(cand, { bonus: matchBonus, isWeakMatch });
         }
       }
@@ -549,15 +633,26 @@ async function main() {
 
     for (const [cand, { bonus: matchBonus, isWeakMatch }] of seenForFilm.entries()) {
       // Never accept a weak match (prefix or subtitle after colon) if the release year is off by > 3 years
-      if (isWeakMatch && !isExplicitEventOrRerelease && cand.year && cinetelYear && Math.abs(cand.year - cinetelYear) > 3) {
+      if (
+        isWeakMatch &&
+        !isExplicitEventOrRerelease &&
+        cand.year &&
+        cinetelYear &&
+        Math.abs(cand.year - cinetelYear) > 3
+      ) {
         continue;
       }
 
       let score = matchBonus;
 
       if (cand.titleType === 'movie') score += 42;
-      else if (cand.titleType === 'tvMovie' || cand.titleType === 'video' || cand.titleType === 'tvSpecial') score += 12;
-      else if (cand.titleType === 'short') score -= 18;
+      else if (
+        cand.titleType === 'tvMovie' ||
+        cand.titleType === 'video' ||
+        cand.titleType === 'tvSpecial'
+      ) {
+        score += 12;
+      } else if (cand.titleType === 'short') score -= 18;
       else if (cand.titleType === 'tvMiniSeries') score -= 25;
 
       if (cand.year && cinetelYear) {
@@ -575,7 +670,7 @@ async function main() {
         } else if (diff <= 4) {
           score += 10;
         } else if (cand.year < cinetelYear - 4) {
-          score -= (cinetelYear - cand.year > 15 ? 70 : 35);
+          score -= cinetelYear - cand.year > 15 ? 70 : 35;
         } else {
           score -= 65;
         }
@@ -623,7 +718,10 @@ async function main() {
   );
   console.log(
     'Top categorie:',
-    categories.slice(0, 12).map((c) => `${c.name}=${c.count}`).join(', ')
+    categories
+      .slice(0, 12)
+      .map((c) => `${c.name}=${c.count}`)
+      .join(', ')
   );
 
   const summaryLines = [
@@ -639,7 +737,8 @@ async function main() {
   writeStepSummary(summaryLines);
 }
 
-main().catch((err) => {
-  console.error(`Errore arricchimento generi: ${err.message}`);
+main().catch((err: unknown) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`Errore arricchimento generi: ${msg}`);
   process.exit(1);
 });

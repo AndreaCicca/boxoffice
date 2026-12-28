@@ -42,11 +42,11 @@ jobs:
       - name: Sync Top 50 PDFs (incremental + backfill)
         run: |
           if [ -n "${{ inputs.pdf_url }}" ]; then
-            node scripts/sync-cinecitta-top50.mjs "${{ inputs.pdf_url }}"
+            node scripts/sync-cinecitta-top50.ts "${{ inputs.pdf_url }}"
           elif [ "${{ inputs.force_resync }}" = "true" ]; then
-            node scripts/sync-cinecitta-top50.mjs --force
+            node scripts/sync-cinecitta-top50.ts --force
           else
-            node scripts/sync-cinecitta-top50.mjs
+            node scripts/sync-cinecitta-top50.ts
           fi
 
       - name: Commit and push updated Top 50 data to main

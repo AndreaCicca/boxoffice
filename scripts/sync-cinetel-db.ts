@@ -12,7 +12,7 @@ import {
   enumerateDates,
   getMaxAvailableBoxOfficeDate,
   isValidIsoDate
-} from '../src/lib/dates.js';
+} from '../src/lib/dates.ts';
 
 const EARLIEST_API_DATE = '1994-08-01';
 const CINETEL_API_BASE = 'https://api30.cinetel.it/api/Home/boxoffice';
@@ -23,8 +23,146 @@ const RETRY_DELAYS_MS = [500, 1500, 3500, 7000];
 const FLOAT_EPSILON = 0.005;
 const SCHEMA_VERSION = 1;
 
-function parseArgs(argv) {
-  const opts = {
+interface SyncOptions {
+  from: string | null;
+  to: string | null;
+  backfillAll: boolean;
+  backfillDays: number;
+  recentDays: number;
+  activeLookbackDays: number;
+  activeChangeGraceDays: number;
+  refreshAllAnchors: boolean;
+  noAnchorRefresh: boolean;
+  concurrency: number;
+  dataDir: string;
+  publicDir: string;
+}
+
+interface NormalizedItem {
+  progFilm: number;
+  pos: number;
+  titolo: string;
+  primaProg: string;
+  nazione: string;
+  distribuzione: string;
+  incasso: number;
+  presenze: number;
+  allIncasso: number;
+  allPresenze: number;
+  anteprima: boolean;
+}
+
+interface DailyEntry {
+  progFilm: number;
+  pos: number;
+  incasso: number;
+  presenze: number;
+  anteprima: boolean;
+}
+
+interface SnapshotEntry {
+  progFilm: number;
+  allIncasso: number;
+  allPresenze: number;
+  sourceDate: string;
+}
+
+interface FilmRecord {
+  progFilm: number;
+  titolo: string;
+  primaProg: string;
+  nazione: string;
+  distribuzione: string;
+  allIncasso: number;
+  allPresenze: number;
+  firstTop10Date: string;
+  lastTop10Date: string;
+  anchorDate: string;
+  peakPos: number;
+  daysInTop10: number;
+  bestDayDate: string;
+  bestDayIncasso: number;
+  bestDayPresenze: number;
+  lastTotalChangeDate: string | null;
+  lastCheckedDate: string;
+  imdbId?: string | null;
+  genres?: string[];
+}
+
+interface GenreCacheEntry {
+  imdbId?: string | null;
+  genres?: string[];
+}
+
+interface SyncState {
+  schemaVersion?: number;
+  earliestApiDate?: string;
+  oldestSyncedDate?: string | null;
+  latestSyncedDate?: string | null;
+  backfillComplete?: boolean;
+  missingHistoricalDaysCount?: number;
+  lastRunAt?: string;
+  lastActiveRefreshDate?: string | null;
+  lastFullRefreshDate?: string | null;
+  stats?: ArchiveStats;
+}
+
+interface MetaFile extends SyncState {
+  categories?: unknown[];
+  genresCoverage?: unknown;
+  releaseAssetUrl?: string;
+}
+
+interface ArchiveStats {
+  totalFilms: number;
+  totalDaysChecked: number;
+  totalDaysWithData: number;
+  totalDailyRows: number;
+  totalSnapshots: number;
+}
+
+interface FetchDayOk {
+  status: 'ok' | 'empty';
+  date: string;
+  items: NormalizedItem[];
+}
+
+interface FetchDayError {
+  status: 'error';
+  date: string;
+  error: string;
+}
+
+type FetchDayResult = FetchDayOk | FetchDayError;
+
+interface SnapshotChange {
+  progFilm: number;
+  titolo: string;
+  sourceDate: string;
+  allIncasso: number;
+  allPresenze: number;
+  deltaIncasso: number;
+  deltaPresenze: number;
+  isNew: boolean;
+  fromAnchor: boolean;
+}
+
+interface FilmDailyStatsAccum {
+  firstTop10Date: string;
+  lastTop10Date: string;
+  anchorDate: string;
+  peakPos: number;
+  daysInTop10: number;
+  bestDayDate: string;
+  bestDayIncasso: number;
+  bestDayPresenze: number;
+  _anchorPos: number;
+  _anchorDate: string;
+  _seenDates: Set<string>;
+}
+
+function parseArgs(argv: string[]): SyncOptions {
+  const opts: SyncOptions = {
     from: null,
     to: null,
     backfillAll: false,
@@ -92,16 +230,16 @@ function parseArgs(argv) {
   return opts;
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function roundEur(val) {
+function roundEur(val: number | undefined): number {
   const num = Number(val) || 0;
   return Math.round(num * 100) / 100;
 }
 
-function normalizeItem(raw, idx) {
+function normalizeItem(raw: Record<string, unknown>, idx: number): NormalizedItem {
   return {
     progFilm: Number(raw.progFilm),
     pos: Number(raw.pos ?? idx + 1),
@@ -109,15 +247,15 @@ function normalizeItem(raw, idx) {
     primaProg: raw.primaProg ? String(raw.primaProg).slice(0, 10) : '',
     nazione: String(raw.nazione ?? 'N/D').trim().toUpperCase(),
     distribuzione: String(raw.distribuzione ?? 'N/D').trim(),
-    incasso: roundEur(raw.incasso),
+    incasso: roundEur(raw.incasso as number | undefined),
     presenze: Math.round(Number(raw.presenze) || 0),
-    allIncasso: roundEur(raw.allIncasso),
+    allIncasso: roundEur(raw.allIncasso as number | undefined),
     allPresenze: Math.round(Number(raw.allPresenze) || 0),
     anteprima: Boolean(raw.anteprima)
   };
 }
 
-function toDailyEntry(item) {
+function toDailyEntry(item: NormalizedItem): DailyEntry {
   return {
     progFilm: item.progFilm,
     pos: item.pos,
@@ -127,7 +265,7 @@ function toDailyEntry(item) {
   };
 }
 
-async function fetchDayWithRetry(date) {
+async function fetchDayWithRetry(date: string): Promise<FetchDayResult> {
   const url = `${CINETEL_API_BASE}/${date}/${date}/false`;
   let lastError = 'Unknown error';
 
@@ -161,19 +299,19 @@ async function fetchDayWithRetry(date) {
         return { status: 'empty', date, items: [] };
       }
 
-      const parsed = JSON.parse(text);
+      const parsed: unknown = JSON.parse(text);
       if (!Array.isArray(parsed)) {
         return { status: 'empty', date, items: [] };
       }
 
       const items = parsed
-        .map((raw, idx) => normalizeItem(raw, idx))
+        .map((raw, idx) => normalizeItem((raw ?? {}) as Record<string, unknown>, idx))
         .filter((item) => Number.isFinite(item.progFilm) && item.progFilm > 0)
         .sort((a, b) => a.pos - b.pos || a.progFilm - b.progFilm);
 
       return { status: items.length > 0 ? 'ok' : 'empty', date, items };
     } catch (err) {
-      lastError = err?.message || String(err);
+      lastError = err instanceof Error ? err.message : String(err);
       if (attempt < RETRY_DELAYS_MS.length) {
         await sleep(RETRY_DELAYS_MS[attempt]);
         continue;
@@ -185,7 +323,11 @@ async function fetchDayWithRetry(date) {
   return { status: 'error', date, error: lastError };
 }
 
-async function fetchPool(dates, concurrency, onResult) {
+async function fetchPool(
+  dates: string[],
+  concurrency: number,
+  onResult?: (res: FetchDayResult) => void
+): Promise<{ ok: number; empty: number; error: number }> {
   const uniqueDates = [...new Set(dates)];
   if (!uniqueDates.length) return { ok: 0, empty: 0, error: 0 };
 
@@ -194,7 +336,7 @@ async function fetchPool(dates, concurrency, onResult) {
   let empty = 0;
   let error = 0;
 
-  async function worker() {
+  async function worker(): Promise<void> {
     while (cursor < uniqueDates.length) {
       const idx = cursor;
       cursor += 1;
@@ -212,7 +354,7 @@ async function fetchPool(dates, concurrency, onResult) {
   return { ok, empty, error };
 }
 
-async function resolveLatestAvailableDate(explicitTo) {
+async function resolveLatestAvailableDate(explicitTo: string | null): Promise<string> {
   if (explicitTo) {
     return explicitTo;
   }
@@ -227,7 +369,7 @@ async function resolveLatestAvailableDate(explicitTo) {
       signal: AbortSignal.timeout(10000)
     });
     if (res.ok) {
-      const cfg = await res.json();
+      const cfg = (await res.json()) as { currentSeasonDateTo?: string };
       const seasonTo = String(cfg.currentSeasonDateTo || '').slice(0, 10);
       if (isValidIsoDate(seasonTo) && seasonTo < maxDailyDate) {
         candidateDate = seasonTo;
@@ -249,69 +391,94 @@ async function resolveLatestAvailableDate(explicitTo) {
   throw new Error(`Impossibile trovare una data consolidata recente a partire da ${candidateDate}.`);
 }
 
-function readJsonSafe(filePath, fallback) {
+function readJsonSafe<T>(filePath: string, fallback: T): T {
   if (!existsSync(filePath)) return fallback;
   try {
-    return JSON.parse(readFileSync(filePath, 'utf8'));
+    return JSON.parse(readFileSync(filePath, 'utf8')) as T;
   } catch {
     return fallback;
   }
 }
 
-function serializeRecordMap(mapObj) {
+function serializeRecordMap<T>(mapObj: Record<string, T>): string {
   const keys = Object.keys(mapObj).sort();
   if (!keys.length) return '{}\n';
   const lines = keys.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(mapObj[k])}`);
   return `{\n${lines.join(',\n')}\n}\n`;
 }
 
-function serializeFilmsArray(filmsMap) {
+function serializeFilmsArray(filmsMap: Map<number, FilmRecord>): string {
   const list = [...filmsMap.values()].sort((a, b) => a.progFilm - b.progFilm);
   if (!list.length) return '[]\n';
   const lines = list.map((f) => `  ${JSON.stringify(f)}`);
   return `[\n${lines.join(',\n')}\n]\n`;
 }
 
-function loadYearlyDir(dirPath) {
-  const byYear = new Map();
+function loadYearlyDir<T>(dirPath: string): Map<string, Record<string, T>> {
+  const byYear = new Map<string, Record<string, T>>();
   if (!existsSync(dirPath)) return byYear;
   const files = readdirSync(dirPath)
     .filter((f) => /^\d{4}\.json$/.test(f))
     .sort();
   for (const file of files) {
     const year = file.slice(0, 4);
-    const data = readJsonSafe(join(dirPath, file), {});
+    const data = readJsonSafe<unknown>(join(dirPath, file), {});
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      byYear.set(year, data);
+      byYear.set(year, data as Record<string, T>);
     }
   }
   return byYear;
 }
 
-function saveYearFile(dirPath, year, data) {
+function saveYearFile<T>(dirPath: string, year: string, data: Record<string, T>): void {
   mkdirSync(dirPath, { recursive: true });
   writeFileSync(join(dirPath, `${year}.json`), serializeRecordMap(data), 'utf8');
 }
 
-function loadFilmsMap(filmsPath) {
-  const map = new Map();
-  const raw = readJsonSafe(filmsPath, []);
+function loadFilmsMap(filmsPath: string): Map<number, FilmRecord> {
+  const map = new Map<number, FilmRecord>();
+  const raw = readJsonSafe<unknown>(filmsPath, []);
   if (!Array.isArray(raw)) return map;
-  for (const film of raw) {
+  for (const entry of raw) {
+    const film = entry as Partial<FilmRecord> | null;
     const id = Number(film?.progFilm);
-    if (Number.isFinite(id) && id > 0) {
-      map.set(id, { ...film, progFilm: id });
+    if (film && Number.isFinite(id) && id > 0) {
+      map.set(id, {
+        progFilm: id,
+        titolo: String(film.titolo ?? ''),
+        primaProg: String(film.primaProg ?? ''),
+        nazione: String(film.nazione ?? 'N/D'),
+        distribuzione: String(film.distribuzione ?? 'N/D'),
+        allIncasso: roundEur(film.allIncasso),
+        allPresenze: Math.round(Number(film.allPresenze) || 0),
+        firstTop10Date: String(film.firstTop10Date ?? ''),
+        lastTop10Date: String(film.lastTop10Date ?? ''),
+        anchorDate: String(film.anchorDate ?? ''),
+        peakPos: Math.round(Number(film.peakPos) || 0),
+        daysInTop10: Math.round(Number(film.daysInTop10) || 0),
+        bestDayDate: String(film.bestDayDate ?? ''),
+        bestDayIncasso: roundEur(film.bestDayIncasso),
+        bestDayPresenze: Math.round(Number(film.bestDayPresenze) || 0),
+        lastTotalChangeDate: film.lastTotalChangeDate ?? null,
+        lastCheckedDate: String(film.lastCheckedDate ?? ''),
+        ...(film.imdbId !== undefined ? { imdbId: film.imdbId } : {}),
+        ...(film.genres !== undefined ? { genres: film.genres } : {})
+      });
     }
   }
   return map;
 }
 
-function recomputeFilmDailyStats(filmsMap, dailyByYear) {
-  const statsMap = new Map();
+function recomputeFilmDailyStats(
+  filmsMap: Map<number, FilmRecord>,
+  dailyByYear: Map<string, Record<string, DailyEntry[]>>
+): void {
+  const statsMap = new Map<number, FilmDailyStatsAccum>();
 
   const years = [...dailyByYear.keys()].sort();
   for (const year of years) {
     const yearObj = dailyByYear.get(year);
+    if (!yearObj) continue;
     const dates = Object.keys(yearObj).sort();
     for (const date of dates) {
       const entries = yearObj[date];
@@ -386,17 +553,28 @@ function recomputeFilmDailyStats(filmsMap, dailyByYear) {
   }
 }
 
-function computeArchiveStats(dailyByYear, filmsMap, snapshotsByYear) {
-  let oldestSyncedDate = null;
-  let latestSyncedDate = null;
+function computeArchiveStats(
+  dailyByYear: Map<string, Record<string, DailyEntry[]>>,
+  filmsMap: Map<number, FilmRecord>,
+  snapshotsByYear: Map<string, Record<string, SnapshotEntry[]>>
+): {
+  oldestSyncedDate: string | null;
+  latestSyncedDate: string | null;
+  backfillComplete: boolean;
+  missingHistoricalDaysCount: number;
+  stats: ArchiveStats;
+} {
+  let oldestSyncedDate: string | null = null;
+  let latestSyncedDate: string | null = null;
   let totalDaysChecked = 0;
   let totalDaysWithData = 0;
   let totalDailyRows = 0;
 
-  const presentDates = new Set();
+  const presentDates = new Set<string>();
 
   for (const year of [...dailyByYear.keys()].sort()) {
     const yearObj = dailyByYear.get(year);
+    if (!yearObj) continue;
     for (const date of Object.keys(yearObj)) {
       presentDates.add(date);
       totalDaysChecked += 1;
@@ -420,6 +598,7 @@ function computeArchiveStats(dailyByYear, filmsMap, snapshotsByYear) {
 
   const backfillComplete =
     Boolean(oldestSyncedDate && latestSyncedDate) &&
+    oldestSyncedDate !== null &&
     oldestSyncedDate <= EARLIEST_API_DATE &&
     missingHistoricalDaysCount === 0;
 
@@ -445,11 +624,15 @@ function computeArchiveStats(dailyByYear, filmsMap, snapshotsByYear) {
   };
 }
 
-function selectAnchorDatesGreedy(targetFilmIds, filmsMap, dailyByYear) {
+function selectAnchorDatesGreedy(
+  targetFilmIds: Set<number>,
+  filmsMap: Map<number, FilmRecord>,
+  dailyByYear: Map<string, Record<string, DailyEntry[]>>
+): string[] {
   if (!targetFilmIds.size) return [];
 
-  const dateToFilms = new Map();
-  const filmHasDate = new Set();
+  const dateToFilms = new Map<string, Set<number>>();
+  const filmHasDate = new Set<number>();
 
   for (const yearObj of dailyByYear.values()) {
     for (const [date, entries] of Object.entries(yearObj)) {
@@ -482,11 +665,11 @@ function selectAnchorDatesGreedy(targetFilmIds, filmsMap, dailyByYear) {
     }
   }
 
-  const uncovered = new Set(targetFilmIds);
-  const selectedDates = [];
+  const uncovered = new Set<number>(targetFilmIds);
+  const selectedDates: string[] = [];
 
   while (uncovered.size > 0) {
-    let bestDate = null;
+    let bestDate: string | null = null;
     let bestCount = 0;
 
     for (const [date, filmsSet] of dateToFilms.entries()) {
@@ -494,7 +677,7 @@ function selectAnchorDatesGreedy(targetFilmIds, filmsMap, dailyByYear) {
       for (const id of filmsSet) {
         if (uncovered.has(id)) count += 1;
       }
-      if (count > bestCount || (count === bestCount && count > 0 && date > bestDate)) {
+      if (count > bestCount || (count === bestCount && count > 0 && bestDate !== null && date > bestDate)) {
         bestCount = count;
         bestDate = date;
       }
@@ -504,8 +687,10 @@ function selectAnchorDatesGreedy(targetFilmIds, filmsMap, dailyByYear) {
 
     selectedDates.push(bestDate);
     const covered = dateToFilms.get(bestDate);
-    for (const id of covered) {
-      uncovered.delete(id);
+    if (covered) {
+      for (const id of covered) {
+        uncovered.delete(id);
+      }
     }
     dateToFilms.delete(bestDate);
   }
@@ -513,7 +698,11 @@ function selectAnchorDatesGreedy(targetFilmIds, filmsMap, dailyByYear) {
   return selectedDates.sort();
 }
 
-function upsertSnapshot(snapshotsByYear, asOfDate, entry) {
+function upsertSnapshot(
+  snapshotsByYear: Map<string, Record<string, SnapshotEntry[]>>,
+  asOfDate: string,
+  entry: SnapshotEntry
+): void {
   const year = asOfDate.slice(0, 4);
   let yearObj = snapshotsByYear.get(year);
   if (!yearObj) {
@@ -535,14 +724,17 @@ function upsertSnapshot(snapshotsByYear, asOfDate, entry) {
   list.sort((a, b) => a.progFilm - b.progFilm);
 }
 
-function isTotalChanged(prev, next) {
+function isTotalChanged(
+  prev: { allIncasso: number; allPresenze: number } | undefined,
+  next: NormalizedItem
+): boolean {
   if (!prev) return true;
   if (Math.abs((next.allIncasso || 0) - (prev.allIncasso || 0)) > FLOAT_EPSILON) return true;
   if (Math.round(next.allPresenze || 0) !== Math.round(prev.allPresenze || 0)) return true;
   return false;
 }
 
-function writeStepSummary(lines) {
+function writeStepSummary(lines: string[]): void {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
   try {
@@ -552,14 +744,14 @@ function writeStepSummary(lines) {
   }
 }
 
-function formatEur(n) {
+function formatEur(n: number | undefined): string {
   return `€${Number(n || 0).toLocaleString('it-IT', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;
 }
 
-async function main() {
+async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
   const dailyDir = join(opts.dataDir, 'daily');
   const snapshotsDir = join(opts.dataDir, 'snapshots');
@@ -571,15 +763,18 @@ async function main() {
   mkdirSync(snapshotsDir, { recursive: true });
   mkdirSync(opts.publicDir, { recursive: true });
 
-  const prevState = readJsonSafe(statePath, {});
-  const prevMeta = readJsonSafe(metaPath, {});
-  const genresCache = readJsonSafe(join(opts.dataDir, 'genres.json'), {});
-  const dailyByYear = loadYearlyDir(dailyDir);
-  const snapshotsByYear = loadYearlyDir(snapshotsDir);
+  const prevState = readJsonSafe<SyncState>(statePath, {});
+  const prevMeta = readJsonSafe<MetaFile>(metaPath, {});
+  const genresCache = readJsonSafe<Record<string, GenreCacheEntry>>(
+    join(opts.dataDir, 'genres.json'),
+    {}
+  );
+  const dailyByYear = loadYearlyDir<DailyEntry[]>(dailyDir);
+  const snapshotsByYear = loadYearlyDir<SnapshotEntry[]>(snapshotsDir);
   const filmsMap = loadFilmsMap(filmsPath);
 
   // Save pre-run totals for change detection & snapshot logging
-  const prevTotals = new Map();
+  const prevTotals = new Map<number, { allIncasso: number; allPresenze: number }>();
   for (const [id, film] of filmsMap.entries()) {
     prevTotals.set(id, {
       allIncasso: roundEur(film.allIncasso),
@@ -592,14 +787,17 @@ async function main() {
 
   const activeCutoffDate = addDays(latestAvailableDate, -opts.activeLookbackDays);
   const graceCutoffDate = addDays(latestAvailableDate, -opts.activeChangeGraceDays);
-  const touchedDailyYears = new Set();
-  const touchedSnapshotYears = new Set();
-  const seenFilmsThisRun = new Set();
-  const snapshotChanges = new Map(); // progFilm -> { sourceDate, allIncasso, allPresenze, deltaIncasso, deltaPresenze, fromAnchor }
-  const errors = [];
+  const touchedDailyYears = new Set<string>();
+  const touchedSnapshotYears = new Set<string>();
+  const seenFilmsThisRun = new Set<number>();
+  const snapshotChanges = new Map<number, SnapshotChange>();
+  const errors: { date: string; error: string }[] = [];
   let totalRequests = 0;
 
-  function applyFetchResult(result, { recordDaily, fromAnchor }) {
+  function applyFetchResult(
+    result: FetchDayResult,
+    { recordDaily, fromAnchor }: { recordDaily: boolean; fromAnchor: boolean }
+  ): void {
     if (result.status === 'error') {
       errors.push({ date: result.date, error: result.error });
       return;
@@ -668,8 +866,8 @@ async function main() {
       }
 
       const isActive =
-        (film.lastTop10Date && film.lastTop10Date >= activeCutoffDate) ||
-        (film.primaProg && film.primaProg >= activeCutoffDate) ||
+        Boolean(film.lastTop10Date && film.lastTop10Date >= activeCutoffDate) ||
+        Boolean(film.primaProg && film.primaProg >= activeCutoffDate) ||
         result.date >= activeCutoffDate;
 
       const changedVsPrev = !isNew && isTotalChanged(prev, item);
@@ -680,7 +878,6 @@ async function main() {
           ? Math.round(item.allPresenze - prev.allPresenze)
           : item.allPresenze;
 
-        // Track change only when active/recent or genuinely changed vs previously archived total
         if (isActive || changedVsPrev) {
           film.lastTotalChangeDate = latestAvailableDate;
           upsertSnapshot(snapshotsByYear, latestAvailableDate, {
@@ -706,16 +903,35 @@ async function main() {
     }
   }
 
-  function persistState({ lastActiveRefreshDate, lastFullRefreshDate } = {}) {
+  function persistState({
+    lastActiveRefreshDate,
+    lastFullRefreshDate
+  }: { lastActiveRefreshDate?: string | null; lastFullRefreshDate?: string | null } = {}): Required<
+    Pick<
+      SyncState,
+      | 'schemaVersion'
+      | 'earliestApiDate'
+      | 'oldestSyncedDate'
+      | 'latestSyncedDate'
+      | 'backfillComplete'
+      | 'missingHistoricalDaysCount'
+      | 'lastRunAt'
+      | 'lastActiveRefreshDate'
+      | 'lastFullRefreshDate'
+      | 'stats'
+    >
+  > {
     recomputeFilmDailyStats(filmsMap, dailyByYear);
 
     for (const year of touchedDailyYears) {
-      saveYearFile(dailyDir, year, dailyByYear.get(year));
+      const yearObj = dailyByYear.get(year);
+      if (yearObj) saveYearFile(dailyDir, year, yearObj);
     }
     touchedDailyYears.clear();
 
     for (const year of touchedSnapshotYears) {
-      saveYearFile(snapshotsDir, year, snapshotsByYear.get(year));
+      const yearObj = snapshotsByYear.get(year);
+      if (yearObj) saveYearFile(snapshotsDir, year, yearObj);
     }
     touchedSnapshotYears.clear();
 
@@ -737,7 +953,7 @@ async function main() {
       stats: archive.stats
     };
 
-    const metaPayload = {
+    const metaPayload: MetaFile = {
       schemaVersion: SCHEMA_VERSION,
       earliestApiDate: EARLIEST_API_DATE,
       oldestSyncedDate: archive.oldestSyncedDate,
@@ -757,14 +973,13 @@ async function main() {
     return statePayload;
   }
 
-  // Helper to check if a date already exists in dailyByYear
-  function hasDate(date) {
+  function hasDate(date: string): boolean {
     const yearObj = dailyByYear.get(date.slice(0, 4));
     return Boolean(yearObj && Object.prototype.hasOwnProperty.call(yearObj, date));
   }
 
   // Phase A: Explicit range OR new + recent days
-  const phaseADates = new Set();
+  const phaseADates = new Set<string>();
   if (opts.from) {
     const rangeEnd = opts.to || latestAvailableDate;
     for (const d of enumerateDates(opts.from, rangeEnd)) {
@@ -809,7 +1024,7 @@ async function main() {
   let backfillFetchedCount = 0;
   if (!opts.from && (opts.backfillAll || opts.backfillDays > 0)) {
     const allHistorical = enumerateDates(EARLIEST_API_DATE, latestAvailableDate);
-    const missingDesc = [];
+    const missingDesc: string[] = [];
     for (let i = allHistorical.length - 1; i >= 0; i -= 1) {
       const d = allHistorical[i];
       if (!hasDate(d) && !phaseADates.has(d)) {
@@ -822,8 +1037,7 @@ async function main() {
       : missingDesc.slice(0, opts.backfillDays);
 
     if (targetBackfill.length > 0) {
-      // Group by year descending for clean checkpoints
-      const byYear = new Map();
+      const byYear = new Map<string, string[]>();
       for (const d of targetBackfill) {
         const y = d.slice(0, 4);
         let arr = byYear.get(y);
@@ -840,7 +1054,7 @@ async function main() {
       );
 
       for (const year of yearsDesc) {
-        const datesForYear = byYear.get(year).sort();
+        const datesForYear = (byYear.get(year) || []).sort();
         totalRequests += datesForYear.length;
         const resB = await fetchPool(datesForYear, opts.concurrency, (result) =>
           applyFetchResult(result, { recordDaily: true, fromAnchor: false })
@@ -863,7 +1077,7 @@ async function main() {
 
   if (!opts.noAnchorRefresh) {
     recomputeFilmDailyStats(filmsMap, dailyByYear);
-    const targetFilmIds = new Set();
+    const targetFilmIds = new Set<number>();
 
     for (const [id, film] of filmsMap.entries()) {
       if (opts.refreshAllAnchors) {
@@ -906,7 +1120,6 @@ async function main() {
     `Archivio aggiornato: ${finalState.stats.totalFilms} film, ${finalState.stats.totalDaysChecked} giorni (${finalState.oldestSyncedDate} -> ${finalState.latestSyncedDate}), backfillComplete=${finalState.backfillComplete}, mancanti=${finalState.missingHistoricalDaysCount}, snapshot registrati=${snapshotChanges.size}, errori=${errors.length}.`
   );
 
-  // Build CI summary
   const topChanges = [...snapshotChanges.values()]
     .filter((c) => !c.isNew && c.deltaIncasso !== 0)
     .sort((a, b) => Math.abs(b.deltaIncasso) - Math.abs(a.deltaIncasso))
@@ -955,7 +1168,8 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`Errore sync database Cinetel: ${err.message}`);
+main().catch((err: unknown) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`Errore sync database Cinetel: ${msg}`);
   process.exit(1);
 });
