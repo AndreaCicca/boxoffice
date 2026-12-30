@@ -2,26 +2,26 @@
   "schemaVersion": 1,
   "earliestApiDate": "1994-08-01",
   "oldestSyncedDate": "1994-08-01",
-  "latestSyncedDate": "2026-12-28",
+  "latestSyncedDate": "2026-12-29",
   "backfillComplete": true,
   "missingHistoricalDaysCount": 0,
-  "lastRunAt": "2026-12-29T15:23:16.445Z",
+  "lastRunAt": "2026-12-30T14:40:31.988Z",
   "stats": {
-    "totalFilms": 6868,
-    "totalDaysChecked": 11838,
-    "totalDaysWithData": 11567,
-    "totalDailyRows": 115638,
-    "totalSnapshots": 6658
+    "totalFilms": 6870,
+    "totalDaysChecked": 11839,
+    "totalDaysWithData": 11568,
+    "totalDailyRows": 115648,
+    "totalSnapshots": 6715
   },
   "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite",
   "categories": [
     {
       "name": "Drammatico",
-      "count": 3233
+      "count": 3234
     },
     {
       "name": "Commedia",
-      "count": 2478
+      "count": 2479
     },
     {
       "name": "Azione",
@@ -65,7 +65,7 @@
     },
     {
       "name": "Documentario",
-      "count": 342
+      "count": 343
     },
     {
       "name": "Famiglia",
@@ -77,11 +77,11 @@
     },
     {
       "name": "Eventi & Riedizioni",
-      "count": 317
+      "count": 318
     },
     {
       "name": "Musicale",
-      "count": 308
+      "count": 310
     },
     {
       "name": "Anime",
@@ -97,8 +97,8 @@
     }
   ],
   "genresCoverage": {
-    "matchedImdb": 6608,
-    "withGenres": 6686,
-    "total": 6868
+    "matchedImdb": 6610,
+    "withGenres": 6688,
+    "total": 6870
   }
 }
