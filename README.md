@@ -7,6 +7,7 @@
 Dashboard web e generatore CLI di report sul Box Office italiano: dati live **Cinetel (Top 10)** e archivio storico **Top 50 Weekend** estratto dai PDF ufficiali di **Cinecittà News**.
 
 [![Sync Top 50](https://github.com/AndreaCicca/boxoffice/actions/workflows/sync-top50.yml/badge.svg)](https://github.com/AndreaCicca/boxoffice/actions/workflows/sync-top50.yml)
+[![Design System: Carta](https://img.shields.io/badge/Design_System-Carta-F2A990?labelColor=171614)](https://github.com/AndreaCicca/carta)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
 ![Chart.js](https://img.shields.io/badge/Chart.js-4-FF6384?logo=chartdotjs&logoColor=white)
@@ -22,7 +23,7 @@ Dashboard web e generatore CLI di report sul Box Office italiano: dati live **Ci
 ## Funzionalità
 
 - **Tripla vista integrata** — **Classifica Live (Top 10)** con preset rapidi e intervalli personalizzati, **Weekend Top 50** con numero di sale, media per sala, confronto sul weekend precedente e link al PDF originale, e **Archivio Storico** con doppia fonte (**Cinetel 1994–oggi** e **MYmovies Top 20 Weekend Italia 2006–oggi**), categorie/generi, export CSV, link al database SQLite e **locandine ufficiali italiane** (con toggle `IT` / `IMDb` nel drawer).
-- **Design editoriale & locandine** — Tipografia variabile dinamica, tema chiaro/scuro e sfumature atmosferiche estratte dai poster dei film tramite proxy IMDb.
+- **Design editoriale & locandine** — Basato sul design system **[Carta](https://github.com/AndreaCicca/carta)** (`packages/carta`), con tipografia variabile dinamica, palette pastello, tema chiaro/scuro, adapter **Chart.js** e sfumature atmosferiche estratte dai poster dei film tramite proxy IMDb.
 - **Cronaca automatica in italiano** — Sintesi esecutiva sullo stato del mercato, distinzione tra `#1` per incassi e `#1` per presenze, miglior media copia, quota cinema italiano (`ITA + COP`) e distributore leader.
 - **Analisi ed export** — Grafici interattivi (Chart.js), schede laterali di dettaglio per singolo titolo ed esportazione in **Markdown**, **CSV** e **PDF**.
 
@@ -53,6 +54,8 @@ Per i dettagli sugli endpoint Cinetel interrogati dall'app consulta [docs/CINETE
 ├── data/cinetel/               # Archivio JSON partizionato (daily/, snapshots/, state.json)
 ├── docs/
 │   └── CINETEL_API.md          # Documentazione endpoint Cinetel
+├── packages/
+│   └── carta/                  # Git submodule del design system Carta
 ├── public/data/
 │   ├── cinetel/                # Catalogo pubblico film (films.json) e meta.json
 │   └── top50/                  # Archivio JSON statico Top 50 Weekend + index.json
@@ -65,7 +68,7 @@ Per i dettagli sugli endpoint Cinetel interrogati dall'app consulta [docs/CINETE
 ├── src/
 │   ├── components/charts.ts    # Grafici Chart.js
 │   ├── lib/                    # Client API, analytics, color extractor, poster & report
-│   ├── styles/main.css         # Stili editoriali, dark mode e variabili tipografiche
+│   ├── styles/main.css         # Stili di dominio sopra @carta/styles/*
 │   ├── types/boxoffice.ts      # Tipi TypeScript condivisi
 │   └── main.ts                 # Entry point applicativo
 ├── index.html
@@ -85,10 +88,18 @@ Per i dettagli sugli endpoint Cinetel interrogati dall'app consulta [docs/CINETE
 ### Installazione
 
 ```bash
-git clone https://github.com/AndreaCicca/boxoffice.git
+git clone --recurse-submodules https://github.com/AndreaCicca/boxoffice.git
 cd boxoffice
 npm install
 npm run dev
+```
+
+Se hai già clonato il repository senza `--recurse-submodules`:
+
+```bash
+git submodule update --init --recursive
+# Per aggiornamenti successivi:
+git pull --recurse-submodules
 ```
 
 Apri `http://localhost:5173`.
