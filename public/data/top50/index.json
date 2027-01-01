@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-24_2026-12-27",
+    "from": "2026-12-24",
+    "to": "2026-12-27",
+    "pdfUrl": "https://cinecittanews.it/wp-content/uploads/2026/12/link-2.pdf",
+    "publishedDate": "2026-12-28",
+    "filmCount": 50,
+    "totalIncasso": 23009243,
+    "totalPresenze": 2758112,
+    "totalCinemas": 4810,
+    "leaderTitle": "BENTORNATI AL SUD",
+    "admissionsFirst": true
+  },
+  {
     "id": "2026-12-17_2026-12-20",
     "from": "2026-12-17",
     "to": "2026-12-20",
