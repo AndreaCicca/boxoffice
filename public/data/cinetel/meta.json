@@ -2,30 +2,30 @@
   "schemaVersion": 1,
   "earliestApiDate": "1994-08-01",
   "oldestSyncedDate": "1994-08-01",
-  "latestSyncedDate": "2026-12-30",
+  "latestSyncedDate": "2026-12-31",
   "backfillComplete": true,
   "missingHistoricalDaysCount": 0,
-  "lastRunAt": "2026-12-31T14:51:36.759Z",
+  "lastRunAt": "2027-01-01T15:18:30.045Z",
   "stats": {
-    "totalFilms": 6870,
-    "totalDaysChecked": 11840,
-    "totalDaysWithData": 11569,
-    "totalDailyRows": 115658,
-    "totalSnapshots": 6768
+    "totalFilms": 6873,
+    "totalDaysChecked": 11841,
+    "totalDaysWithData": 11570,
+    "totalDailyRows": 115668,
+    "totalSnapshots": 6806
   },
   "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite",
   "categories": [
     {
       "name": "Drammatico",
-      "count": 3234
+      "count": 3236
     },
     {
       "name": "Commedia",
-      "count": 2479
+      "count": 2480
     },
     {
       "name": "Azione",
-      "count": 1296
+      "count": 1297
     },
     {
       "name": "Thriller",
@@ -33,7 +33,7 @@
     },
     {
       "name": "Avventura",
-      "count": 1268
+      "count": 1269
     },
     {
       "name": "Crime",
@@ -41,7 +41,7 @@
     },
     {
       "name": "Romantico",
-      "count": 986
+      "count": 987
     },
     {
       "name": "Horror",
@@ -49,11 +49,11 @@
     },
     {
       "name": "Animazione",
-      "count": 546
+      "count": 547
     },
     {
       "name": "Biografico",
-      "count": 509
+      "count": 510
     },
     {
       "name": "Fantasy",
@@ -68,11 +68,11 @@
       "count": 343
     },
     {
-      "name": "Famiglia",
-      "count": 326
+      "name": "Storico",
+      "count": 327
     },
     {
-      "name": "Storico",
+      "name": "Famiglia",
       "count": 326
     },
     {
@@ -97,8 +97,8 @@
     }
   ],
   "genresCoverage": {
-    "matchedImdb": 6610,
-    "withGenres": 6688,
-    "total": 6870
+    "matchedImdb": 6613,
+    "withGenres": 6691,
+    "total": 6873
   }
 }
