@@ -1,3 +1,4 @@
+import { fallbackPastelPalette } from '@carta/core/atmosphere.ts';
 import type { ColorPalette } from '../types/boxoffice.ts';
 
 interface HslColor {
@@ -79,22 +80,22 @@ function rgbToHex(r: number, g: number, b: number): string {
 
 function tuneWashColor(r: number, g: number, b: number): string {
   const { h, s, l } = rgbToHsl(r, g, b);
-  // Keep atmospheric washes vivid and chromatic on warm white paper
-  const tunedS = clamp(s * 1.32, 0.50, 0.92);
-  const tunedL = clamp(l * 0.95, 0.38, 0.56);
+  // Harmonize extracted poster colors into soft pastel washes on warm archival paper
+  const tunedS = clamp(s * 0.92, 0.42, 0.72);
+  const tunedL = clamp(l * 0.7 + 0.24, 0.62, 0.78);
   const [nr, ng, nb] = hslToRgb(h, tunedS, tunedL);
   return rgbToHex(nr, ng, nb);
 }
 
 function makeInkAccent(r: number, g: number, b: number): string {
   const { h, s, l } = rgbToHsl(r, g, b);
-  const [nr, ng, nb] = hslToRgb(h, clamp(s * 1.15, 0.45, 0.86), clamp(l, 0.24, 0.38));
+  const [nr, ng, nb] = hslToRgb(h, clamp(s * 0.95, 0.36, 0.68), clamp(l, 0.28, 0.42));
   return rgbToHex(nr, ng, nb);
 }
 
 function makeLightAccent(r: number, g: number, b: number): string {
   const { h, s, l } = rgbToHsl(r, g, b);
-  const [nr, ng, nb] = hslToRgb(h, clamp(s * 1.15, 0.52, 0.90), clamp(l + 0.16, 0.66, 0.78));
+  const [nr, ng, nb] = hslToRgb(h, clamp(s * 0.95, 0.46, 0.78), clamp(l + 0.2, 0.72, 0.84));
   return rgbToHex(nr, ng, nb);
 }
 
@@ -106,26 +107,14 @@ function colorDistance(a: RgbColor, b: RgbColor): number {
 }
 
 /**
- * Deterministic tasteful editorial fallback palette when a poster is missing or grayscale.
+ * Deterministic pastel editorial fallback palette when a poster is missing or grayscale.
  */
 export function fallbackPaletteForTitle(title = ''): ColorPalette {
-  const presets: ColorPalette[] = [
-    { primary: '#D44D31', secondary: '#E59A2B', inkAccent: '#8C2D19', lightAccent: '#F28A72' },
-    { primary: '#26779E', secondary: '#D16552', inkAccent: '#184F6B', lightAccent: '#6DC0E8' },
-    { primary: '#3A8759', secondary: '#DB9635', inkAccent: '#225938', lightAccent: '#6CD496' },
-    { primary: '#7E4BB3', secondary: '#E06A52', inkAccent: '#4E2A75', lightAccent: '#C29BF0' },
-    { primary: '#C46F24', secondary: '#3B7E96', inkAccent: '#824614', lightAccent: '#EEAA60' },
-    { primary: '#C23855', secondary: '#407D8A', inkAccent: '#822035', lightAccent: '#F07C95' }
-  ];
-  let hash = 0;
-  for (let i = 0; i < title.length; i += 1) {
-    hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
-  }
-  return presets[hash % presets.length];
+  return fallbackPastelPalette(title);
 }
 
 /**
- * Load a CORS-enabled poster image into an offscreen canvas and extract primary/secondary colors.
+ * Load a CORS-enabled poster image into an offscreen canvas and extract primary/secondary pastel colors.
  */
 export function extractPaletteFromImage(
   imageUrl: string,
@@ -164,10 +153,9 @@ export function extractPaletteFromImage(
           const b = data[i + 2];
 
           const { s, l } = rgbToHsl(r, g, b);
-          if (l < 0.14 || l > 0.90) continue;
+          if (l < 0.14 || l > 0.9) continue;
           if (s < 0.12) continue;
 
-          // Quantize into 24-step RGB buckets
           const qr = Math.round(r / 24) * 24;
           const qg = Math.round(g / 24) * 24;
           const qb = Math.round(b / 24) * 24;
@@ -229,8 +217,8 @@ export function extractPaletteFromImage(
           const { h, s, l } = rgbToHsl(first.r, first.g, first.b);
           const [sr, sg, sb] = hslToRgb(
             (h + 0.14) % 1,
-            clamp(s * 1.1, 0.46, 0.88),
-            clamp(l + 0.06, 0.42, 0.58)
+            clamp(s * 0.9, 0.4, 0.72),
+            clamp(l * 0.7 + 0.26, 0.64, 0.8)
           );
           secondary = rgbToHex(sr, sg, sb);
         }

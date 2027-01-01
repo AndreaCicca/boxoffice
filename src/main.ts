@@ -1,4 +1,19 @@
+import '@carta/styles/index.css';
+import '@carta/styles/adapters/charts.css';
 import './styles/main.css';
+import {
+  PASTEL_ATMOSPHERES,
+  applyDynamicTypeVars,
+  createAtmosphereController,
+  createBannerController,
+  createHorizontalStripController,
+  createLoadingBarController,
+  createThemeController,
+  createToastController,
+  downloadTextFile,
+  optionalEl as getOptionalEl,
+  requireEl as getEl
+} from '@carta/index.ts';
 import type {
   AnalyzedFilm,
   ArchiveCategory,
@@ -103,13 +118,6 @@ interface LoadPeriodOptions {
   compareTo?: string;
 }
 
-interface BannerOptions {
-  message: string;
-  isError?: boolean;
-  actionLabel?: string | null;
-  onAction?: (() => void) | null;
-}
-
 interface AppState {
   viewMode: ViewMode;
   from: string;
@@ -162,21 +170,8 @@ interface AppState {
   drawerHistory: FilmDailyHistoryPoint[];
   drawerController: AbortController | null;
   visuals: Map<number | string, FilmVisual>;
-  defaultAtmosphere: [string, string, string];
   visualController: AbortController | null;
   controller: AbortController | null;
-}
-
-function getEl<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) {
-    throw new Error(`Elemento DOM richiesto non trovato: #${id}`);
-  }
-  return el as T;
-}
-
-function getOptionalEl<T extends HTMLElement>(id: string): T | null {
-  return document.getElementById(id) as T | null;
 }
 
 function isAbortError(err: unknown): boolean {
@@ -241,7 +236,6 @@ const state: AppState = {
   drawerHistory: [],
   drawerController: null,
   visuals: new Map<number | string, FilmVisual>(),
-  defaultAtmosphere: ['#d96b43', '#3b82a6', '#d89b3c'],
   visualController: null,
   controller: null
 };
@@ -358,14 +352,41 @@ const els = {
   toast: getEl<HTMLElement>('toast')
 };
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
+const atmosphere = createAtmosphereController(PASTEL_ATMOSPHERES.cinema);
+const toast = createToastController(els.toast);
+const loadingBar = createLoadingBarController(els.loadingBar);
+const banner = createBannerController(els.stateBanner);
+const theme = createThemeController({
+  storageKey: 'bo_theme',
+  toggleButton: els.themeToggleBtn,
+  onChange: () => {
+    if (state.analysis) {
+      renderCharts();
+    }
+    if (state.selectedFilmId !== null && (state.analysis || state.selectedArchiveFilm)) {
+      const film =
+        state.selectedArchiveFilm ||
+        state.analysis?.films.find((f) => f.progFilm === state.selectedFilmId);
+      const palette =
+        state.visuals.get(state.selectedFilmId)?.palette ||
+        (film ? fallbackPaletteForTitle(film.titolo) : null);
+      if (state.drawerHistory.length) {
+        renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(palette));
+      }
+    }
+  }
+});
+
+const dayStripCtrl = els.dayStripTrack
+  ? createHorizontalStripController({
+      track: els.dayStripTrack,
+      prevBtn: els.dayStripPrevBtn,
+      nextBtn: els.dayStripNextBtn
+    })
+  : null;
+
 function showToast(msg: string): void {
-  els.toast.textContent = msg;
-  els.toast.classList.remove('hidden');
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    els.toast.classList.add('hidden');
-  }, 2600);
+  toast.show(msg);
 }
 
 function getMonogram(title = ''): string {
@@ -375,56 +396,11 @@ function getMonogram(title = ''): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-function isDarkTheme(): boolean {
-  return document.documentElement.dataset.theme === 'dark';
-}
-
 function getPaletteInk(palette: ColorPalette | null | undefined): string | undefined {
-  if (isDarkTheme()) {
+  if (theme.getTheme() === 'dark') {
     return palette?.lightAccent || palette?.primary;
   }
   return palette?.inkAccent || palette?.primary;
-}
-
-function syncThemeToggleUi(): void {
-  if (!els.themeToggleBtn) return;
-  const dark = isDarkTheme();
-  els.themeToggleBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
-  els.themeToggleBtn.setAttribute(
-    'aria-label',
-    dark ? 'Attiva modalità chiara' : 'Attiva modalità scura'
-  );
-  const label = els.themeToggleBtn.querySelector('.theme-toggle-label');
-  if (label) {
-    label.textContent = dark ? 'Chiaro' : 'Scuro';
-  }
-}
-
-function applyTheme(theme: 'dark' | 'light', { persist = false }: { persist?: boolean } = {}): void {
-  const normalized = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = normalized;
-  if (persist) {
-    try {
-      window.localStorage.setItem('bo_theme', normalized);
-    } catch {
-      // Ignore storage errors
-    }
-  }
-  syncThemeToggleUi();
-  if (state.analysis) {
-    renderCharts();
-  }
-  if (state.selectedFilmId !== null && (state.analysis || state.selectedArchiveFilm)) {
-    const film =
-      state.selectedArchiveFilm ||
-      state.analysis?.films.find((f) => f.progFilm === state.selectedFilmId);
-    const palette =
-      state.visuals.get(state.selectedFilmId)?.palette ||
-      (film ? fallbackPaletteForTitle(film.titolo) : null);
-    if (state.drawerHistory.length) {
-      renderDrawerFilmChart(els.drawerFilmCanvas, state.drawerHistory, getPaletteInk(palette));
-    }
-  }
 }
 
 function applyAtmosphere(
@@ -433,28 +409,22 @@ function applyAtmosphere(
   c3: string,
   { focused = false }: { focused?: boolean } = {}
 ): void {
-  const root = document.documentElement.style;
-  if (c1) root.setProperty('--wash-1', c1);
-  if (c2) root.setProperty('--wash-2', c2);
-  if (c3) root.setProperty('--wash-3', c3);
-  document.body.classList.toggle('atmosphere-focused', Boolean(focused));
+  atmosphere.setColors(c1, c2, c3, { focused });
 }
 
 function updateDefaultAtmosphereFromTop3(): void {
   if (!state.analysis) return;
   const top3 = state.analysis.films.slice(0, 3);
+  const fallback = atmosphere.getDefault();
   const p1 = top3[0] ? state.visuals.get(top3[0].progFilm)?.palette : undefined;
   const p2 = top3[1] ? state.visuals.get(top3[1].progFilm)?.palette : undefined;
   const p3 = top3[2] ? state.visuals.get(top3[2].progFilm)?.palette : undefined;
 
-  const c1 = p1?.primary || state.defaultAtmosphere[0];
-  const c2 = p2?.primary || p1?.secondary || state.defaultAtmosphere[1];
-  const c3 = p3?.primary || p2?.secondary || p1?.secondary || state.defaultAtmosphere[2];
+  const c1 = p1?.primary || fallback[0];
+  const c2 = p2?.primary || p1?.secondary || fallback[1];
+  const c3 = p3?.primary || p2?.secondary || p1?.secondary || fallback[2];
 
-  state.defaultAtmosphere = [c1, c2, c3];
-  if (state.selectedFilmId === null) {
-    applyAtmosphere(c1, c2, c3, { focused: false });
-  }
+  atmosphere.setDefault([c1, c2, c3], { applyIfUnfocused: state.selectedFilmId === null });
 }
 
 function getMymoviesFallbackUrls(rawUrl: string, preferThumb = false): string[] {
@@ -537,7 +507,7 @@ function renderPodiumPosters(): void {
     };
     const blurPodium = () => {
       if (state.selectedFilmId === null) {
-        applyAtmosphere(...state.defaultAtmosphere, { focused: false });
+        atmosphere.reset();
       }
     };
     card.addEventListener('mouseenter', focusPodium);
@@ -673,14 +643,7 @@ function hydrateVisuals(films: AnalyzedFilm[]): void {
 }
 
 function setLoading(active: boolean): void {
-  if (active) {
-    els.loadingBar.classList.remove('done');
-    els.loadingBar.classList.add('active');
-  } else {
-    els.loadingBar.classList.remove('active');
-    els.loadingBar.classList.add('done');
-    setTimeout(() => els.loadingBar.classList.remove('done'), 250);
-  }
+  loadingBar.setLoading(active);
 }
 
 function syncUrl(): void {
@@ -1073,11 +1036,6 @@ function renderTable(): void {
 
   for (const f of rows) {
     const ratio = Math.max(0, Math.min(1, f.incasso / maxIncasso));
-    const dynWght = Math.round(300 + ratio * 480);
-    const dynWghtDark = Math.round(260 + ratio * 440);
-    const dynWdth = Math.round(75 + ratio * 25);
-    const dynOpsz = Math.round(18 + ratio * 66);
-    const dynSize = `${(0.94 + ratio * 0.28).toFixed(3)}rem`;
 
     const tr = document.createElement('tr');
     tr.tabIndex = 0;
@@ -1102,7 +1060,7 @@ function renderTable(): void {
     };
     const blurRow = () => {
       if (state.selectedFilmId === null) {
-        applyAtmosphere(...state.defaultAtmosphere, { focused: false });
+        atmosphere.reset();
       }
     };
     tr.addEventListener('mouseenter', focusRow);
@@ -1180,11 +1138,7 @@ function renderTable(): void {
     const titleSpan = document.createElement('span');
     titleSpan.className = 'film-title';
     titleSpan.textContent = f.titolo;
-    titleSpan.style.setProperty('--film-wght', String(dynWght));
-    titleSpan.style.setProperty('--film-wght-dark', String(dynWghtDark));
-    titleSpan.style.setProperty('--film-wdth', String(dynWdth));
-    titleSpan.style.setProperty('--film-opsz', String(dynOpsz));
-    titleSpan.style.setProperty('--film-size', dynSize);
+    applyDynamicTypeVars(titleSpan, ratio, 'film');
 
     titleRow.append(titleSpan);
     if (f.statusTag && f.statusTone) {
@@ -1562,7 +1516,7 @@ function closeDrawer(): void {
   }
   els.drawerBackdrop.classList.add('hidden');
   els.filmDrawer.classList.add('hidden');
-  applyAtmosphere(...state.defaultAtmosphere, { focused: false });
+  atmosphere.reset();
 }
 
 function getCategoryDisplayLabel(cat: string): string {
@@ -1957,11 +1911,6 @@ function renderArchiveView(): void {
   visible.forEach((f, idx) => {
     const filmKey = getFilmKeyForVisual(f);
     const ratio = Math.max(0, Math.min(1, f.allIncasso / maxIncasso));
-    const dynWght = Math.round(320 + ratio * 440);
-    const dynWghtDark = Math.round(280 + ratio * 400);
-    const dynWdth = Math.round(78 + ratio * 22);
-    const dynOpsz = Math.round(18 + ratio * 62);
-    const dynSize = `${(0.94 + ratio * 0.24).toFixed(3)}rem`;
 
     const tr = document.createElement('tr');
     tr.tabIndex = 0;
@@ -1988,7 +1937,7 @@ function renderArchiveView(): void {
     };
     const blurRow = () => {
       if (state.selectedFilmId === null) {
-        applyAtmosphere(...state.defaultAtmosphere, { focused: false });
+        atmosphere.reset();
       }
     };
     tr.addEventListener('mouseenter', focusRow);
@@ -2051,11 +2000,7 @@ function renderArchiveView(): void {
     const titleSpan = document.createElement('span');
     titleSpan.className = 'film-title';
     titleSpan.textContent = f.titolo;
-    titleSpan.style.setProperty('--film-wght', String(dynWght));
-    titleSpan.style.setProperty('--film-wght-dark', String(dynWghtDark));
-    titleSpan.style.setProperty('--film-wdth', String(dynWdth));
-    titleSpan.style.setProperty('--film-opsz', String(dynOpsz));
-    titleSpan.style.setProperty('--film-size', dynSize);
+    applyDynamicTypeVars(titleSpan, ratio, 'film');
     titleRow.appendChild(titleSpan);
 
     const distSpan = document.createElement('span');
@@ -2485,28 +2430,8 @@ async function loadArchiveView({ focusSearch = false }: { focusSearch?: boolean 
   }
 }
 
-function showBanner({ message, isError = false, actionLabel, onAction }: BannerOptions): void {
-  els.stateBanner.innerHTML = '';
-  els.stateBanner.classList.remove('hidden', 'error');
-  if (isError) els.stateBanner.classList.add('error');
-
-  const p = document.createElement('div');
-  p.textContent = message;
-  els.stateBanner.appendChild(p);
-
-  if (actionLabel && onAction) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn';
-    btn.textContent = actionLabel;
-    btn.addEventListener('click', onAction);
-    els.stateBanner.appendChild(btn);
-  }
-}
-
-function hideBanner(): void {
-  els.stateBanner.classList.add('hidden');
-}
+const showBanner = banner.show;
+const hideBanner = banner.hide;
 
 function syncDateInputLimits(): void {
   if (!state.latestDate) return;
@@ -2521,11 +2446,7 @@ function initDayStripRange(): void {
 }
 
 function updateDayStripNavState(): void {
-  const track = els.dayStripTrack;
-  if (!track || !els.dayStripPrevBtn || !els.dayStripNextBtn) return;
-  const maxScrollLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-  els.dayStripPrevBtn.disabled = track.scrollLeft <= 2;
-  els.dayStripNextBtn.disabled = maxScrollLeft <= 2 || track.scrollLeft >= maxScrollLeft - 2;
+  dayStripCtrl?.updateNavState();
 }
 
 function updateDayStripSelection({
@@ -3049,45 +2970,7 @@ async function loadTop50Weekend(weekendId?: string): Promise<void> {
   }
 }
 
-function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
 function bindEvents(): void {
-  if (els.themeToggleBtn) {
-    els.themeToggleBtn.addEventListener('click', () => {
-      applyTheme(isDarkTheme() ? 'light' : 'dark', { persist: true });
-    });
-  }
-
-  if (window.matchMedia) {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onSchemeChange = (e: MediaQueryListEvent) => {
-      let saved: string | null = null;
-      try {
-        saved = window.localStorage.getItem('bo_theme');
-      } catch {
-        saved = null;
-      }
-      if (saved !== 'dark' && saved !== 'light') {
-        applyTheme(e.matches ? 'dark' : 'light', { persist: false });
-      }
-    };
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', onSchemeChange);
-    } else if (typeof mq.addListener === 'function') {
-      mq.addListener(onSchemeChange);
-    }
-  }
-
   for (const btn of els.modeBtns) {
     btn.addEventListener('click', () => {
       const targetView = btn.dataset.view;
@@ -3228,18 +3111,6 @@ function bindEvents(): void {
     });
   }
 
-  if (els.dayStripPrevBtn && els.dayStripNextBtn && els.dayStripTrack) {
-    const track = els.dayStripTrack;
-    const scrollStripBy = (direction: number) => {
-      const step = Math.max(240, Math.round(track.clientWidth * 0.65));
-      track.scrollBy({ left: direction * step, behavior: 'smooth' });
-    };
-    els.dayStripPrevBtn.addEventListener('click', () => scrollStripBy(-1));
-    els.dayStripNextBtn.addEventListener('click', () => scrollStripBy(1));
-    track.addEventListener('scroll', updateDayStripNavState, { passive: true });
-    window.addEventListener('resize', updateDayStripNavState);
-  }
-
   els.dateForm.addEventListener('submit', (e) => {
     e.preventDefault();
     state.activePreset = '';
@@ -3352,7 +3223,7 @@ function bindEvents(): void {
 
 async function init(): Promise<void> {
   bindEvents();
-  syncThemeToggleUi();
+  theme.syncToggleUi();
   setLoading(true);
 
   const params = new URLSearchParams(window.location.search);

@@ -1,0 +1,3 @@
+[submodule "packages/carta"]
+	path = packages/carta
+	url = https://github.com/AndreaCicca/carta.git
