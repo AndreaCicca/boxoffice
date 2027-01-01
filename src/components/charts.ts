@@ -42,7 +42,7 @@ Chart.register(
   Filler
 );
 
-Chart.defaults.font.family = "'Bricolage Grotesque', -apple-system, sans-serif";
+Chart.defaults.font.family = "'Google Sans Flex', -apple-system, sans-serif";
 
 function truncate(str: string, max = 28): string {
   return str.length > max ? `${str.slice(0, max - 1)}…` : str;
