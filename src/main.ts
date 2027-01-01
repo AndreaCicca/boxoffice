@@ -1138,6 +1138,7 @@ function renderTable(): void {
     const titleSpan = document.createElement('span');
     titleSpan.className = 'film-title';
     titleSpan.textContent = f.titolo;
+    titleSpan.title = f.titolo;
     applyDynamicTypeVars(titleSpan, ratio, 'film');
 
     titleRow.append(titleSpan);
@@ -2000,6 +2001,7 @@ function renderArchiveView(): void {
     const titleSpan = document.createElement('span');
     titleSpan.className = 'film-title';
     titleSpan.textContent = f.titolo;
+    titleSpan.title = f.titolo;
     applyDynamicTypeVars(titleSpan, ratio, 'film');
     titleRow.appendChild(titleSpan);
 

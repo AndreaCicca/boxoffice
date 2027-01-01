@@ -478,7 +478,9 @@ html[data-theme='dark'] .podium-title {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-width: 245px;
+  width: 100%;
+  min-width: 220px;
+  max-width: clamp(220px, 28vw, 380px);
 }
 
 .film-thumb-box {
@@ -511,7 +513,8 @@ html[data-theme='dark'] .podium-title {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-width: 230px;
+  flex: 1;
+  min-width: 0;
 }
 
 .film-title-row {
@@ -532,6 +535,9 @@ html[data-theme='dark'] .podium-title {
 .film-dist {
   font-size: 0.77rem;
   color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Poster-specific Drawer Details */
@@ -696,11 +702,8 @@ html[data-theme='dark'] .podium-title {
 }
 
 .archive-table .film-row-wrap {
-  min-width: 260px;
-}
-
-.archive-table .film-title {
-  max-width: 44ch;
+  min-width: 240px;
+  max-width: clamp(240px, 32vw, 440px);
 }
 
 @media (max-width: 780px) {
