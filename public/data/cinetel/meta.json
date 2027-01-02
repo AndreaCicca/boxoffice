@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "earliestApiDate": "1994-08-01",
   "oldestSyncedDate": "1994-08-01",
-  "latestSyncedDate": "2026-12-31",
+  "latestSyncedDate": "2027-01-01",
   "backfillComplete": true,
   "missingHistoricalDaysCount": 0,
-  "lastRunAt": "2027-01-01T15:18:30.045Z",
+  "lastRunAt": "2027-01-02T14:00:31.463Z",
   "stats": {
-    "totalFilms": 6873,
-    "totalDaysChecked": 11841,
-    "totalDaysWithData": 11570,
-    "totalDailyRows": 115668,
-    "totalSnapshots": 6806
+    "totalFilms": 6874,
+    "totalDaysChecked": 11842,
+    "totalDaysWithData": 11571,
+    "totalDailyRows": 115678,
+    "totalSnapshots": 6840
   },
   "releaseAssetUrl": "https://github.com/AndreaCicca/boxoffice/releases/download/database-latest/cinetel-boxoffice.sqlite",
   "categories": [
@@ -29,7 +29,7 @@
     },
     {
       "name": "Thriller",
-      "count": 1276
+      "count": 1277
     },
     {
       "name": "Avventura",
@@ -45,7 +45,7 @@
     },
     {
       "name": "Horror",
-      "count": 628
+      "count": 629
     },
     {
       "name": "Animazione",
@@ -97,8 +97,8 @@
     }
   ],
   "genresCoverage": {
-    "matchedImdb": 6613,
-    "withGenres": 6691,
-    "total": 6873
+    "matchedImdb": 6614,
+    "withGenres": 6692,
+    "total": 6874
   }
 }
